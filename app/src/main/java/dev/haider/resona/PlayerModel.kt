@@ -14,6 +14,8 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
 
 class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     val store = CoverStore(app)
@@ -31,6 +33,10 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     var player by mutableStateOf<MediaController?>(null)
         private set
     var songs by mutableStateOf(store.library())
+        private set
+    var playlists by mutableStateOf(readPlaylists())
+        private set
+    var hiddenTabs by mutableStateOf(preferences.getStringSet("hiddenTabs", emptySet()).orEmpty().toSet())
         private set
     var current by mutableStateOf<Track?>(null)
         private set
@@ -57,6 +63,18 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     private var closed = false
 
     init {
+        // Upgrade previously imported songs once without requesting new permissions.
+        val missing = songs.filterNot { it.indexed }
+        if (missing.isNotEmpty() && recovery == null) viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                missing.associate { old ->
+                    old.uri to runCatching { store.readTrack(old.uri) }.getOrDefault(old)
+                }
+            }
+            songs = songs.map { if (it.indexed) it else updated[it.uri] ?: it }
+            store.persist(songs)
+            player?.let { sync(it) }
+        }
         connection.addListener({
             if (!closed) try {
                 val controller = connection.get()
@@ -65,6 +83,29 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
                 sync(controller)
             } catch (_: Exception) { error = "Could not connect to playback. Reopen Resona." }
         }, app.mainExecutor)
+    }
+
+    private fun readPlaylists(): Map<String, List<String>> {
+        val json = JSONObject(preferences.getString("playlists", "{}")!!)
+        return json.keys().asSequence().associateWith { name ->
+            val ids = json.getJSONArray(name)
+            List(ids.length()) { ids.getString(it) }
+        }
+    }
+
+    fun putPlaylist(previous: String?, name: String?, ids: List<String>) {
+        val next = playlists.toMutableMap()
+        if (previous != null) next.remove(previous)
+        if (name != null) next[name] = ids.distinct()
+        val json = JSONObject()
+        next.forEach { (title, items) -> json.put(title, JSONArray(items)) }
+        preferences.edit().putString("playlists", json.toString()).apply()
+        playlists = next
+    }
+
+    fun hideTabs(names: Set<String>) {
+        hiddenTabs = names.toSet()
+        preferences.edit().putStringSet("hiddenTabs", hiddenTabs).apply()
     }
 
     private fun sync(p: Player) {
@@ -100,21 +141,21 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
                     uris.distinct().mapNotNull { uri -> runCatching { store.import(uri) }.getOrNull() }
                 }
                 if (imports.size < uris.distinct().size) error = "Some files could not be opened as MP3s."
-                val added = imports.filter { track -> songs.none { it.uri == track.uri } }
                 songs = (songs + imports).associateBy { it.uri }.values.toList()
                 store.persist(songs)
-                if ((player?.mediaItemCount ?: 0) > 0) player?.addMediaItems(added.map(::item))
+
                 if (imports.isNotEmpty() && current == null) select(imports.first(), false)
             } finally { busy = false }
         }
     }
 
-    fun select(track: Track, play: Boolean = true, position: Long = 0) {
+    fun select(track: Track, play: Boolean = true, position: Long = 0,
+               queue: List<Track> = songs) {
         if (recovery != null) return
         val p = player ?: return
-        val index = songs.indexOfFirst { it.uri == track.uri }
+        val index = queue.indexOfFirst { it.uri == track.uri }
         if (index < 0) return
-        p.setMediaItems(songs.map(::item), index, position)
+        p.setMediaItems(queue.map(::item), index, position)
         p.playWhenReady = play
         p.prepare()
     }
@@ -209,6 +250,8 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         val track = current
         val position = p.currentPosition
         val resume = p.isPlaying
+        val byId = songs.associateBy { it.uri.toString() }
+        val queue = (0 until p.mediaItemCount).mapNotNull { byId[p.getMediaItemAt(it).mediaId] }
         busy = true
         p.pause()
         p.clearMediaItems()
@@ -226,7 +269,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
                 recovery = store.recovery
                 busy = false
                 if (recovery != null) closeEdit()
-                if (!closed && track != null && recovery == null) select(track, resume, position)
+                if (!closed && track != null && recovery == null) select(track, resume, position, queue)
             }
         }
     }

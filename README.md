@@ -5,16 +5,22 @@ A local MP3 player and cover editor for Android 10 and newer. Choose the artwork
 ## Use
 
 1. Tap **Choose MP3s** and select one or more tracks in the Android file picker. Use a writable local folder when editing.
-2. Tap a song to play it. Tap its pencil to change the cover.
+2. Tap a song to play it and open Now Playing. Tap its pencil in the track list to change the cover.
 3. Choose **Albums** to search MusicBrainz and the Cover Art Archive, **Images** to search Wikimedia Commons, or **Choose from device** to open a local picture. Use the magnifying glass or the keyboard search key to run a search.
 4. Tap a result to preview the complete image. **Save to MP3** embeds it as a front-cover JPEG. Back returns to the results without changing the file.
-5. Tap the lock icon to open the optional full-screen player, then lock the phone while it is open. Close the player to return to Android. Android controls authentication and the standard lock-screen media card.
+5. Tap the bottom mini player to reopen Now Playing. Keep it open while locking the phone, then wake the display. Android controls authentication and the appearance of its own media card.
 
 Resona supports background playback, seeking, repeat, shuffle and favorites. The main player and optional lock player show album-tinted waves that react to the decoded audio. No microphone access is needed.
 
+## Library
+
+Swipe between Favorites, Playlists, Tracks, Albums, Artists, Folders, Genres and Composers. Open the three-dot menu and choose **Manage tabs** to hide or restore the last five categories. The magnifying glass searches the library. Online artwork search is separate and lives behind the pencil on each track.
+
+In Playlists, use **Create playlist** to name a playlist and select tracks. Inside a playlist, the pencil edits membership and the trash icon removes the playlist without deleting MP3s. Play all and shuffle use the current list. Files with missing metadata or a provider that conceals the folder appear in the associated Unknown group.
+
 ## Organic waves
 
-Tap the equalizer icon beside the lock, then choose **Off**, **15**, **30** (default) or **60** FPS. Adjust sensitivity, glow, reach and speed and tap **Apply**. Settings are shared by both players. Off uses a static glow. Battery Saver and disabled system animations also use the static glow.
+Tap the equalizer icon in the library, then choose **Off**, **15**, **30** (default) or **60** FPS. Adjust sensitivity, glow, reach and speed and tap **Apply**. Settings are shared by both players. Off uses a static glow. Battery Saver and disabled system animations also use the static glow.
 
 Bass pulses expand the contours, midrange energy changes their movement and high frequencies add smaller ripples. The waves retract on pause. Analysis runs only for a visible, active player. Standard mono and stereo 16-bit PCM playback drives the effect. Other output formats use gentle motion. Android's own media notification keeps its system appearance.
 
@@ -44,7 +50,7 @@ Run `./build-local.sh` to install missing build tools, build and sign the APK, a
 
 Run `./publish.sh --local` from a clean main branch to verify the existing APK and checksum, push main and the version tag, and attach both files to a GitHub release. This command uses the local build and does not wait for a CI runner. Run the build again if you change the app before publishing.
 
-## Publish version 0.1.1 through GitHub Actions
+## Publish version 0.1.2 through GitHub Actions
 
 On a connected Linux machine, use Git, a JDK 17 or newer, GitHub CLI authenticated for haider-9/resona with workflow and release access, OpenSSL, curl and sha256sum. GitHub Actions must be enabled. From the committed main branch run:
 

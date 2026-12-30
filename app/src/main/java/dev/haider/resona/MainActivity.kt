@@ -13,8 +13,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,8 +43,8 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.sin
 
-private val accent = Color(0xFFCDB1FF)
-private val quiet = Color(0xFFB4AFC1)
+internal val accent = Color(0xFFCDB1FF)
+internal val quiet = Color(0xFFB4AFC1)
 private val backdrop = Color(0xFF0B0B11)
 private val card = Color(0xFF13131C)
 private val colors = darkColorScheme(primary = accent, onPrimary = Color(0xFF241338),
@@ -119,26 +117,8 @@ private fun Library(model: PlayerModel) {
             showWaves = false
         }
     }
-    var onlyLiked by rememberSaveable { mutableStateOf(false) }
-    val visible = model.songs.filter { !onlyLiked || it.uri.toString() in model.favorites }
     val active = model.current ?: model.songs.firstOrNull()
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Text("Resona", fontWeight = FontWeight.Bold, fontSize = 30.sp, letterSpacing = (-1).sp,
-                modifier = Modifier.weight(1f))
-            if (active != null && model.recovery == null) {
-                Glyph(Icons.Rounded.GraphicEq, "Organic waves") { showWaves = true }
-                Glyph(Icons.Rounded.Lock, "Open lock player") {
-                    if (model.current == null) model.select(active, false)
-                    context.startActivity(Intent(context, LockPlayerActivity::class.java))
-                }
-                FilledTonalButton(onClick = add) {
-                    Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
-                    Text(" MP3s")
-                }
-            }
-        }
         val backup = model.recovery
         if (backup != null) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -163,32 +143,9 @@ private fun Library(model: PlayerModel) {
                 Button(onClick = add) { Text("Choose MP3s", Modifier.padding(6.dp)) }
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-                item { PlayerCard(model, active) }
-                item {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("Library", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.weight(1f))
-                        FilterChip(selected = onlyLiked, onClick = { onlyLiked = !onlyLiked },
-                            label = { Text("Favorites") })
-                    }
-                }
-                if (visible.isEmpty()) item { Text("Tap a heart to add a favorite.", Modifier.padding(20.dp), color = quiet) }
-                items(visible, key = { it.uri.toString() }) { track ->
-                    Row(Modifier.fillMaxWidth().clickable { model.select(track) }
-                        .padding(start = 20.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Artwork(model, track.uri, 52.dp)
-                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                            Text(track.title, color = if (track == model.current) accent else Color.White,
-                                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(track.artist.ifBlank { "Unknown artist" }, color = quiet, fontSize = 13.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Glyph(Icons.Rounded.Edit, "Change cover for ${track.title}") { model.startEdit(track) }
-                    }
-                }
+            MusicLibrary(model, active, add, { showWaves = true }) {
+                context.startActivity(Intent(context, LockPlayerActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
             }
         }
     }
@@ -223,7 +180,12 @@ private fun LockPage(model: PlayerModel) {
             val track = model.current
             if (track != null) PlayerCard(model, track)
             else Text("Open a song in Resona", color = quiet)
-            TextButton(onClick = { activity.finish() }) { Text("Close player") }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Leave this player open when you lock the phone.",
+                    modifier = Modifier.padding(horizontal = 24.dp), textAlign = TextAlign.Center,
+                    color = quiet, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { activity.finish() }) { Text("Close player") }
+            }
         }
     }
 }
@@ -242,7 +204,7 @@ private fun Clock(short: String, long: String, size: Int) {
 }
 
 @Composable
-private fun Artwork(model: PlayerModel, uri: Uri, size: Dp, onTint: ((Color?) -> Unit)? = null) {
+internal fun Artwork(model: PlayerModel, uri: Uri, size: Dp, onTint: ((Color?) -> Unit)? = null) {
     val cover by produceState<android.graphics.Bitmap?>(null, uri, model.revision, size) {
         value = null
         value = withContext(Dispatchers.IO) {

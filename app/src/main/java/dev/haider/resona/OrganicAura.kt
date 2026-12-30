@@ -72,7 +72,7 @@ private fun motionAllowed(): Boolean {
 }
 
 @Composable
-fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings) {
+fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact: Boolean = false) {
     if (settings.fps == 0 || !motionAllowed()) {
         StaticAura(tint)
         return
@@ -110,7 +110,7 @@ fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings) {
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
         .graphicsLayer().drawWithCache {
-            val painter = WavePainter(size.width, size.height, 1.dp.toPx(), tint)
+            val painter = WavePainter(size.width, size.height, (if (compact) .5.dp else 1.dp).toPx(), tint)
             onDrawBehind {
                 // Observe frame state only during drawing. Text and controls stay cached.
                 if (frame.longValue != 0L && motion.amount() > 0f)

@@ -7,13 +7,20 @@ import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.content.ContentUris
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.*
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 
-data class Track(val uri: Uri, val title: String, val artist: String, val album: String)
+data class Track(
+    val uri: Uri, val title: String, val artist: String, val album: String,
+    val genre: String = "", val composer: String = "", val folder: String = "",
+    val indexed: Boolean = true
+)
 
 fun decode(bytes: ByteArray, limit: Int): Bitmap =
     ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
@@ -49,7 +56,9 @@ class CoverStore(private val context: Context) {
         return List(list.length()) {
             val item = list.getJSONObject(it)
             Track(Uri.parse(item.getString("uri")), item.getString("title"),
-                item.getString("artist"), item.getString("album"))
+                item.getString("artist"), item.getString("album"),
+                item.optString("genre"), item.optString("composer"), item.optString("folder"),
+                indexed = item.has("folder"))
         }
     }
 
@@ -57,7 +66,9 @@ class CoverStore(private val context: Context) {
         val list = JSONArray()
         tracks.forEach { track ->
             list.put(JSONObject().put("uri", track.uri.toString()).put("title", track.title)
-                .put("artist", track.artist).put("album", track.album))
+                .put("artist", track.artist).put("album", track.album)
+                .put("genre", track.genre).put("composer", track.composer)
+                .apply { if (track.indexed) put("folder", track.folder) })
         }
         prefs.edit().putString("songs", list.toString()).apply()
     }
@@ -69,6 +80,32 @@ class CoverStore(private val context: Context) {
         } catch (_: SecurityException) {
             resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        return readTrack(uri)
+    }
+
+    private fun folder(uri: Uri): String {
+        val id = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull().orEmpty()
+        if (uri.authority == "com.android.externalstorage.documents") {
+            val path = id.substringAfter(':', "")
+            return path.substringBeforeLast('/', "").ifBlank { id.substringBefore(':') }
+        }
+        // Media document IDs are opaque. Ask the provider for a relative path if it exposes one.
+        val media = if (uri.authority == "com.android.providers.media.documents" && id.startsWith("audio:")) {
+            id.substringAfter(':').toLongOrNull()?.let { ContentUris.withAppendedId(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, it) }
+        } else null
+        return listOfNotNull(uri, media).firstNotNullOfOrNull { candidate ->
+            runCatching {
+                val field = MediaStore.MediaColumns.RELATIVE_PATH
+                resolver.query(candidate, arrayOf(field), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(it.getColumnIndexOrThrow(field))?.trim('/')
+                        ?.takeIf(String::isNotBlank) else null
+                }
+            }.getOrNull()
+        }.orEmpty()
+    }
+
+    fun readTrack(uri: Uri): Track {
         val filename = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
         val reader = MediaMetadataRetriever()
@@ -79,7 +116,9 @@ class CoverStore(private val context: Context) {
                 filename?.endsWith(".mp3", true) == true) { "Choose an MP3 file." }
             return Track(uri, field(MediaMetadataRetriever.METADATA_KEY_TITLE).ifEmpty {
                 filename?.substringBeforeLast('.') ?: "Untitled"
-            }, field(MediaMetadataRetriever.METADATA_KEY_ARTIST), field(MediaMetadataRetriever.METADATA_KEY_ALBUM))
+            }, field(MediaMetadataRetriever.METADATA_KEY_ARTIST), field(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                field(MediaMetadataRetriever.METADATA_KEY_GENRE), field(MediaMetadataRetriever.METADATA_KEY_COMPOSER),
+                folder(uri))
         } finally { reader.release() }
     }
 

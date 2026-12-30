@@ -29,7 +29,7 @@ object CoverSearch {
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 8000
                 connection.readTimeout = 12000
-                connection.setRequestProperty("User-Agent", "Resona/0.1.1 (https://github.com/haider-9/resona)")
+                connection.setRequestProperty("User-Agent", "Resona/0.1.2 (https://github.com/haider-9/resona)")
                 when (connection.responseCode) {
                     200 -> return connection.inputStream.use { it.limitedBytes(maxBytes) }
                     in 301..308 -> url = URL(url, connection.getHeaderField("Location") ?: error("Missing URL"))
