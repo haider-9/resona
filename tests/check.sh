@@ -3,7 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-javac --release 17 -d "$tmp" app/src/main/java/dev/haider/resona/CoverTag.java tests/TagCheck.java tests/FrameCheck.java
+src=app/src/main/java/dev/haider/resona
+javac --release 17 -d "$tmp" "$src"/{CoverTag,OrganicAudio,WaveMotion}.java tests/{TagCheck,FrameCheck,WaveCheck}.java
+java -cp "$tmp" WaveCheck
 cd "$tmp"
 ffmpeg -loglevel error -f lavfi -i color=c=blue:s=160x160 -frames:v 1 blue.jpg
 ffmpeg -loglevel error -f lavfi -i color=c=red:s=320x320 -frames:v 1 red.jpg

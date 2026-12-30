@@ -10,9 +10,15 @@ A local MP3 player and cover editor for Android 10 and newer. Choose the artwork
 4. Tap a result to preview the complete image. **Save to MP3** embeds it as a front-cover JPEG. Back returns to the results without changing the file.
 5. Tap the lock icon to open the optional full-screen player, then lock the phone while it is open. Close the player to return to Android. Android controls authentication and the standard lock-screen media card.
 
-Resona supports background playback, seeking, repeat, shuffle and favorites. The player uses static colored contours tinted by the artwork. No microphone permission or continuous visualizer is required.
+Resona supports background playback, seeking, repeat, shuffle and favorites. The main player and optional lock player show album-tinted waves that react to the decoded audio. No microphone access is needed.
 
-[View the original lock-screen concept](design/lock-player.png). The implemented player uses simpler static artwork and a Close button. The image is a design mockup.
+## Organic waves
+
+Tap the equalizer icon beside the lock, then choose **Off**, **15**, **30** (default) or **60** FPS. Adjust sensitivity, glow, reach and speed and tap **Apply**. Settings are shared by both players. Off uses a static glow. Battery Saver and disabled system animations also use the static glow.
+
+Bass pulses expand the contours, midrange energy changes their movement and high frequencies add smaller ripples. The waves retract on pause. Analysis runs only for a visible, active player. Standard mono and stereo 16-bit PCM playback drives the effect. Other output formats use gentle motion. Android's own media notification keeps its system appearance.
+
+[View the original lock-screen concept](design/lock-player.png). The player draws three moving contours with a hardware-accelerated gradient and includes a Close button. The image is a design mockup.
 
 ## Files and privacy
 
@@ -30,9 +36,9 @@ Use JDK 17 and the Android SDK with platform 35. Open the project in Android Stu
 ./tests/check.sh
 ```
 
-The debug APK goes to `app/build/outputs/apk/debug/`. The standalone metadata tests require a JDK, FFmpeg and ffprobe. They use generated silence and solid-color images and compare the audio stream, front and back covers, and metadata before and after edits.
+The debug APK goes to `app/build/outputs/apk/debug/`. The standalone metadata and wave tests require a JDK, FFmpeg and ffprobe. They check audio-band separation, timing, waveform bounds and pause behavior with synthetic signals. The metadata tests use generated silence and solid-color images and compare the audio stream, front and back covers, and metadata before and after edits.
 
-## Publish version 0.1.0
+## Publish version 0.1.1
 
 On a connected Linux machine, use Git, a JDK 17 or newer, GitHub CLI authenticated for haider-9/resona with workflow and release access, OpenSSL, curl and sha256sum. GitHub Actions must be enabled. From the committed main branch run:
 

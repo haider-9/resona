@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 repo=haider-9/resona
-version=0.1.0
+version=0.1.1
 tag="v$version"
 if [[ -f release/history/HEAD && ! -f .git/HEAD ]]; then
     export GIT_DIR="$PWD/release/history" GIT_WORK_TREE="$PWD"
@@ -59,4 +59,4 @@ RESONA_PASSWORD="$(cat "$keys/password")" java -cp "$jar" scripts/Sign.java \
 git rev-parse --verify "refs/tags/$tag" >/dev/null 2>&1 || git tag -a "$tag" -m "Resona $version"
 git push origin "refs/tags/$tag"
 gh release create "$tag" -R "$repo" --verify-tag --title "Resona $version" \
-    --notes-file RELEASE.md "release/$apk" "release/$apk.sha256"
+    --notes-file "notes/$tag.md" "release/$apk" "release/$apk.sha256"

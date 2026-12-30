@@ -73,7 +73,7 @@ class LockPlayerActivity : ComponentActivity() {
 @Composable
 private fun Resona(model: PlayerModel, locked: Boolean) {
     LifecycleResumeEffect(model) {
-        model.refreshFavorites()
+        model.refreshPreferences()
         onPauseOrDispose { }
     }
     MaterialTheme(colorScheme = colors) {
@@ -112,6 +112,13 @@ private fun Library(model: PlayerModel) {
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::add)
     val add = { picker.launch(arrayOf("audio/mpeg", "audio/mp3")) }
+    var showWaves by rememberSaveable { mutableStateOf(false) }
+    if (showWaves) {
+        WaveDialog(model.waves, dismiss = { showWaves = false }) {
+            model.saveWaves(it)
+            showWaves = false
+        }
+    }
     var onlyLiked by rememberSaveable { mutableStateOf(false) }
     val visible = model.songs.filter { !onlyLiked || it.uri.toString() in model.favorites }
     val active = model.current ?: model.songs.firstOrNull()
@@ -121,6 +128,7 @@ private fun Library(model: PlayerModel) {
             Text("Resona", fontWeight = FontWeight.Bold, fontSize = 30.sp, letterSpacing = (-1).sp,
                 modifier = Modifier.weight(1f))
             if (active != null && model.recovery == null) {
+                Glyph(Icons.Rounded.GraphicEq, "Organic waves") { showWaves = true }
                 Glyph(Icons.Rounded.Lock, "Open lock player") {
                     if (model.current == null) model.select(active, false)
                     context.startActivity(Intent(context, LockPlayerActivity::class.java))
@@ -258,9 +266,9 @@ private fun Artwork(model: PlayerModel, uri: Uri, size: Dp, onTint: ((Color?) ->
     }
 }
 
-// Three static contours and one gradient. The seek bar is the only periodic update.
+// Fallback for disabled animations and Battery Saver.
 @Composable
-private fun Aura(tint: Color?) {
+fun StaticAura(tint: Color?) {
     Canvas(Modifier.fillMaxSize()) {
         val palette = listOf(Color(0xFFFFA89D), Color(0xFFB295FF), Color(0xFF72B9FF),
             Color(0xFFAA75E8), Color(0xFFFFA89D)).map { if (tint == null) it else lerp(it, tint, .32f) }
@@ -291,7 +299,9 @@ private fun PlayerCard(model: PlayerModel, track: Track) {
     val liked = track.uri.toString() in model.favorites
     var tint by remember(track) { mutableStateOf<Color?>(null) }
     Box(Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 520.dp).fillMaxWidth()) {
-        Box(Modifier.matchParentSize()) { Aura(tint) }
+        Box(Modifier.matchParentSize()) {
+            OrganicAura(tint, model.playing && !model.busy, model.waves)
+        }
         Column(Modifier.padding(horizontal = 26.dp, vertical = 38.dp).fillMaxWidth()
             .background(card, RoundedCornerShape(28.dp)).padding(horizontal = 16.dp, vertical = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

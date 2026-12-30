@@ -20,6 +20,14 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     private val preferences = app.getSharedPreferences("player", 0)
     private val connection = MediaController.Builder(app,
         SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
+    var waves by mutableStateOf(WaveSettings.load(preferences))
+        private set
+
+    fun saveWaves(value: WaveSettings) {
+        waves = value
+        value.save(preferences)
+    }
+
     var player by mutableStateOf<MediaController?>(null)
         private set
     var songs by mutableStateOf(store.library())
@@ -124,7 +132,8 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         }
     }
 
-    fun refreshFavorites() {
+    fun refreshPreferences() {
+        waves = WaveSettings.load(preferences)
         favorites = preferences.getStringSet("favorites", emptySet()).orEmpty().toSet()
     }
 
