@@ -38,7 +38,13 @@ Use JDK 17 and the Android SDK with platform 35. Open the project in Android Stu
 
 The debug APK goes to `app/build/outputs/apk/debug/`. The standalone metadata and wave tests require a JDK, FFmpeg and ffprobe. They check audio-band separation, timing, waveform bounds and pause behavior with synthetic signals. The metadata tests use generated silence and solid-color images and compare the audio stream, front and back covers, and metadata before and after edits.
 
-## Publish version 0.1.1
+## Local release on Linux x86-64
+
+Run `./build-local.sh` to install missing build tools, build and sign the APK, and verify it. The signed APK and SHA-256 file are in `release/`. Keep the signing key and password outside Git.
+
+Run `./publish.sh --local` from a clean main branch to verify the existing APK and checksum, push main and the version tag, and attach both files to a GitHub release. This command uses the local build and does not wait for a CI runner. Run the build again if you change the app before publishing.
+
+## Publish version 0.1.1 through GitHub Actions
 
 On a connected Linux machine, use Git, a JDK 17 or newer, GitHub CLI authenticated for haider-9/resona with workflow and release access, OpenSSL, curl and sha256sum. GitHub Actions must be enabled. From the committed main branch run:
 
