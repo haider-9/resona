@@ -1,6 +1,5 @@
 package dev.haider.resona
 
-import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,7 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
 fun Editor(model: PlayerModel) {
@@ -36,7 +35,17 @@ fun Editor(model: PlayerModel) {
         it?.let { uri -> model.choose(uri = uri) }
     }
     val focus = LocalFocusManager.current
-    val find = { focus.clearFocus(); model.search() }
+    val browser = LocalUriHandler.current
+    val grid = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val find = {
+        focus.clearFocus()
+        if (!model.searching && model.query.isNotBlank()) {
+            model.search()
+            scope.launch { grid.scrollToItem(0) }
+        }
+        Unit
+    }
     val back = {
         if (selection != null) {
             model.preview = null
@@ -45,25 +54,24 @@ fun Editor(model: PlayerModel) {
     }
     BackHandler(enabled = !model.busy, onBack = back)
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Glyph(Icons.AutoMirrored.Rounded.ArrowBack, "Back", back)
-            Column(Modifier.weight(1f)) {
-                Text(if (selection == null) "Choose a cover" else "Preview cover",
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Action(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = back)
+            Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                Text(if (selection == null) "Choose a cover" else "Preview cover", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = c.primary)
             }
         }
         if (selection != null) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Image(selection.asImageBitmap(), "Selected cover", Modifier.widthIn(max = 380.dp)
-                    .fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surface), contentScale = ContentScale.Fit)
+                    .fillMaxWidth().aspectRatio(1f).clip(panelShape)
+                    .background(c.surfaceContainerHigh), contentScale = ContentScale.Fit)
                 val source = model.source
                 val uriHandler = LocalUriHandler.current
                 if (source != null) {
-                    Text(source.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(source.label, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    if (source.credit.isNotBlank()) Text(source.credit, style = MaterialTheme.typography.bodySmall)
                     if (source.source.startsWith("https://")) {
                         TextButton(onClick = {
                             runCatching { uriHandler.openUri(source.source) }
@@ -71,71 +79,85 @@ fun Editor(model: PlayerModel) {
                         }) { Text("View image source") }
                     }
                 }
-                Text("Saving replaces the front cover in this MP3. The audio stays unchanged.",
-                    style = MaterialTheme.typography.bodyMedium)
-                Button(onClick = { model.write() }, enabled = model.player != null && !model.busy,
-                    modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Save to MP3") }
+                Text("Saving replaces the front cover in this MP3. The audio stays unchanged.", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+                if (model.checking) Text("Checking write access…")
+                else if (model.writable == null) Text("Read-only. Reselect this MP3 or its writable folder in Files, then reopen the editor.", color = c.error)
+                Button(onClick = { model.write() }, enabled = model.player != null && model.writable != null && !model.busy,
+                    modifier = Modifier.fillMaxWidth().height(54.dp), shape = controlShape) { Text("Save to MP3") }
                 TextButton(onClick = back) { Text("Choose another image") }
             }
             return
         }
-        OutlinedButton(onClick = { picker.launch(arrayOf("image/*")) },
-            modifier = Modifier.fillMaxWidth().height(50.dp), enabled = !model.loading) {
-            Icon(Icons.Rounded.PhotoLibrary, null)
-            Text("Choose from device", modifier = Modifier.padding(start = 12.dp))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 12.dp)) {
-            listOf(true to "Albums", false to "Images").forEach { (album, label) ->
-                FilterChip(selected = model.albums == album, onClick = {
-                    model.albums = album
-                    model.resetResults()
-                }, label = { Text(label) }, enabled = !model.loading)
+        val choose = { picker.launch(arrayOf("image/*")) }
+        LazyVerticalGrid(columns = GridCells.Adaptive(132.dp), state = grid, modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(vertical = 10.dp)) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    OutlinedButton(onClick = choose, modifier = Modifier.fillMaxWidth().height(52.dp),
+                        enabled = !model.loading, shape = controlShape) {
+                        Icon(Icons.Rounded.PhotoLibrary, null)
+                        Text("Choose from device", Modifier.padding(start = 12.dp))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 10.dp)) {
+                        listOf(true to "Albums", false to "Web images").forEach { (album, label) ->
+                            FilterChip(selected = model.albums == album, onClick = {
+                                if (model.albums != album) {
+                                    model.resetResults()
+                                    model.albums = album
+                                }
+                            }, label = { Text(label) }, shape = controlShape)
+                        }
+                    }
+                    Text(if (model.albums) "MusicBrainz and Cover Art Archive" else "Web images · Wikimedia Commons",
+                        style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
+                    OutlinedTextField(value = model.query, onValueChange = {
+                        model.resetResults()
+                        model.query = it.take(180)
+                    }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), singleLine = true,
+                        label = { Text(if (model.albums) "Album or artist" else "Search images") },
+                        trailingIcon = {
+                            IconButton(enabled = model.query.isNotBlank() && !model.searching && !model.loading, onClick = find) {
+                                Icon(Icons.Rounded.Search, "Search")
+                            }
+                        }, shape = controlShape, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { find() }))
+                    Button(onClick = find, enabled = model.query.isNotBlank() && !model.searching && !model.loading,
+                        modifier = Modifier.fillMaxWidth(), shape = controlShape) { Text("Find cover online") }
+                    if (!model.albums) {
+                        TextButton(onClick = {
+                            focus.clearFocus()
+                            runCatching { browser.openUri(browserSearch(model.query)) }
+                                .onFailure { model.error = "Unable to open the browser." }
+                        }, enabled = model.query.isNotBlank()) { Text("Search wider web") }
+                        TextButton(onClick = choose, enabled = !model.loading) { Text("Choose downloaded image") }
+                    }
+                    if (model.searching || model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    model.message?.let {
+                        Text(it, Modifier.padding(top = 8.dp), color = c.onSurfaceVariant)
+                        TextButton(onClick = model::retrySearch, enabled = !model.searching && !model.loading) { Text("Retry") }
+                    }
+                }
             }
-        }
-        OutlinedTextField(value = model.query, onValueChange = {
-            model.query = it.take(180)
-            model.resetResults()
-        }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !model.loading,
-            label = { Text(if (model.albums) "Album or artist" else "Search images") },
-            trailingIcon = { Glyph(Icons.Rounded.Search, "Search", find) },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { find() }))
-        Text(if (model.albums) "MusicBrainz and Cover Art Archive" else "Wikimedia Commons",
-            modifier = Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.labelMedium)
-        if (model.searching || model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        model.message?.let { Text(it, Modifier.padding(vertical = 14.dp)) }
-        key(model.results) {
-            LazyVerticalGrid(columns = GridCells.Adaptive(132.dp), modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = PaddingValues(vertical = 10.dp)) {
-                items(model.results) { candidate ->
-                    ResultTile(candidate, !model.loading) { model.choose(result = candidate) }
+            items(model.results, key = { it.result.thumb }) { tile ->
+                Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable(enabled = !model.loading) {
+                    model.choose(result = tile.result)
+                }) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp))
+                        .background(c.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+                        if (tile.bitmap != null) Image(tile.bitmap.asImageBitmap(), tile.result.label,
+                            Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        else Text("Preview failed · Tap to open", Modifier.padding(8.dp), style = MaterialTheme.typography.labelSmall)
+                    }
+                    Text(tile.result.label, Modifier.padding(top = 6.dp), maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (model.more.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                TextButton(onClick = { model.search(append = true) }, enabled = !model.loading && !model.searching) {
+                    Text("More images")
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ResultTile(result: ResultImage, enabled: Boolean, choose: () -> Unit) {
-    var failed by remember(result) { mutableStateOf(false) }
-    val bitmap by produceState<Bitmap?>(null, result) {
-        try { value = CoverSearch.bitmap(result.thumb, 360) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
-    }
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = choose)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
-            val image = bitmap
-            when {
-                image != null -> Image(image.asImageBitmap(), result.label, Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop)
-                failed -> Text("No preview", style = MaterialTheme.typography.labelSmall)
-                else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-            }
-        }
-        Text(result.label, Modifier.padding(top = 5.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall)
     }
 }

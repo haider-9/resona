@@ -1,82 +1,69 @@
 package dev.haider.resona
 
-import android.net.Uri
-import org.json.JSONObject
-import java.io.IOException
+import android.graphics.Bitmap
+import android.util.LruCache
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.net.HttpURLConnection
 import java.net.URL
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
-data class ResultImage(val label: String, val thumb: String, val image: String, val source: String)
+data class Tile(val result: ResultImage, val bitmap: Bitmap?, val failure: String? = null)
 
 object CoverSearch {
-    private val musicRequests = Mutex()
-    private var lastRequest = 0L
-    private val pool = java.util.concurrent.Semaphore(3)
+    private val permits = Semaphore(3)
+    private val cache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+    private val http = ArtworkHttp(::fetch)
+    private val api = ArtworkApi(http)
 
-    private fun download(address: String, maxBytes: Int = 16 * 1024 * 1024): ByteArray {
-        var url = URL(address)
-        repeat(6) {
-            val host = url.host.lowercase()
-            require(url.protocol == "https" && (host in setOf("commons.wikimedia.org", "upload.wikimedia.org",
-                "musicbrainz.org", "coverartarchive.org", "archive.org") || host.endsWith(".archive.org")))
-            val connection = url.openConnection() as HttpURLConnection
-            try {
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 8000
-                connection.readTimeout = 12000
-                connection.setRequestProperty("User-Agent", "Resona/0.1.2 (https://github.com/haider-9/resona)")
-                when (connection.responseCode) {
-                    200 -> return connection.inputStream.use { it.limitedBytes(maxBytes) }
-                    in 301..308 -> url = URL(url, connection.getHeaderField("Location") ?: error("Missing URL"))
-                    429 -> throw IOException("Search is busy. Try again in a moment.")
-                    else -> throw IOException("Image or search unavailable. Try a different result.")
-                }
-            } finally { connection.disconnect() }
+    private suspend fun fetch(url: URL, limit: Int): Reply = coroutineScope {
+        val connection = url.openConnection() as HttpURLConnection
+        val stop = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { connection.disconnect() }
         }
-        throw IOException("Too many redirects.")
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 8000
+            connection.readTimeout = 12000
+            connection.setRequestProperty("User-Agent", "Resona/0.1.4 (https://github.com/haider-9/resona)")
+            val status = connection.responseCode
+            val data = if (status == 200) connection.inputStream.use { it.limitedBytes(limit) } else byteArrayOf()
+            Reply(status, data, connection.getHeaderField("Location"), connection.getHeaderField("Retry-After"))
+        } finally { stop.cancel() }
     }
 
-    suspend fun bitmap(address: String, size: Int) = withContext(Dispatchers.IO) {
-        pool.acquire()
-        try { decode(download(address), size) } finally { pool.release() }
+    suspend fun search(query: String, albums: Boolean, token: Map<String, String>) = withContext(Dispatchers.IO) {
+        if (albums) api.albums(query) else api.images(query, token)
     }
 
-    suspend fun search(text: String, albums: Boolean): List<ResultImage> = withContext(Dispatchers.IO) {
-        val query = Uri.encode(text.trim())
-        if (albums) musicRequests.withLock {
-            val now = android.os.SystemClock.elapsedRealtime()
-            delay((1100 - (now - lastRequest)).coerceAtLeast(0))
-            lastRequest = android.os.SystemClock.elapsedRealtime()
-            val url = "https://musicbrainz.org/ws/2/release-group/?query=$query&fmt=json&limit=18"
-            val groups = JSONObject(String(download(url, 1024 * 1024), Charsets.UTF_8)).getJSONArray("release-groups")
-            List(groups.length()) { index ->
-                val group = groups.getJSONObject(index)
-                val id = group.getString("id")
-                val base = "https://coverartarchive.org/release-group/$id/front"
-                val artist = group.optJSONArray("artist-credit")?.optJSONObject(0)?.optString("name")
-                ResultImage(listOfNotNull(group.getString("title"), artist).joinToString(" · "),
-                    "$base-250", "$base-500", "https://musicbrainz.org/release-group/$id")
+    suspend fun tile(result: ResultImage): Tile? = withContext(Dispatchers.IO) {
+        permits.withPermit {
+            try {
+                val resolved = api.resolve(result) ?: return@withPermit null
+                val bitmap = cache.get(resolved.thumb) ?: api.image(resolved.thumb, 320, ::decode)
+                    .also { cache.put(resolved.thumb, it) }
+                Tile(resolved, bitmap)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (result.group != null && (e as? ProviderError)?.code == 404) null
+                else Tile(result.copy(thumb = result.thumb.ifBlank { result.source }), null, feedback(e))
             }
-        } else {
-            val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2" +
-                "&generator=search&gsrnamespace=6&gsrlimit=24&gsrsearch=$query%20filetype%3Abitmap" +
-                "&prop=imageinfo&iiprop=url%7Cmime&iiurlwidth=960"
-            val json = JSONObject(String(download(url, 1024 * 1024), Charsets.UTF_8))
-            if (json.has("error")) throw IOException("Search failed. Try a different phrase.")
-            val pages = json.optJSONObject("query")?.optJSONArray("pages") ?: return@withContext emptyList()
-            (0 until pages.length()).map { pages.getJSONObject(it) }.sortedBy { it.optInt("index") }
-                .mapNotNull { page ->
-                    val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: return@mapNotNull null
-                    val image = info.optString("thumburl").ifBlank { info.optString("url") }
-                    if (!image.startsWith("https://upload.wikimedia.org/")) return@mapNotNull null
-                    ResultImage(page.getString("title").removePrefix("File:").substringBeforeLast('.'),
-                        image.replace("/960px-", "/250px-"), image, info.optString("descriptionurl"))
-                }
+        }
+    }
+
+    suspend fun preview(result: ResultImage) = withContext(Dispatchers.IO) {
+        permits.withPermit {
+            val actual = if (result.group != null && result.rendition == null)
+                api.resolve(result) ?: throw ProviderError("No cover for this album. Try Web images.")
+            else result
+            val url = api.preview(actual)
+            try { api.image(url, 1200, ::decode) }
+            catch (e: ProviderError) {
+                if (e.code != 404 || result.group == null) throw e
+                api.image(actual.thumb, 1200, ::decode)
+            }
         }
     }
 }

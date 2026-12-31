@@ -73,7 +73,14 @@ private fun motionAllowed(): Boolean {
 
 @Composable
 fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact: Boolean = false) {
-    if (settings.fps == 0 || !motionAllowed()) {
+    val p = resonaPrefs
+    val effective = settings.copy(
+        fps = if (motionEnabled(p)) settings.fps else 0,
+        speed = settings.speed * (0.55f + 0.45f * motionScale(p)),
+        reach = settings.reach * (0.7f + 0.3f * motionScale(p)),
+        glow = settings.glow * (0.8f + 0.2f * motionScale(p)),
+    )
+    if (effective.fps == 0 || !motionAllowed()) {
         StaticAura(tint)
         return
     }
@@ -81,27 +88,27 @@ fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact:
     val motion = remember { WaveMotion() }
     val frame = remember { mutableLongStateOf(0L) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(visible, playing, settings, lifecycle) {
+    LaunchedEffect(visible, playing, effective, lifecycle) {
         if (!visible || (!playing && motion.amount() == 0f)) return@LaunchedEffect
         // Detach on pause even when the display stops delivering frame callbacks.
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val audio = OrganicAudio.INSTANCE
             if (playing) audio.attach()
             try {
-                val period = 1_000_000_000L / settings.fps
+                val period = 1_000_000_000L / effective.fps
                 var last = 0L
                 var next = 0L
                 do {
                     val now = withFrameNanos { it }
                     if (now + 500_000L < next) continue
-                    val seconds = if (last == 0L) 1f / settings.fps else (now - last) * 1e-9f
+                    val seconds = if (last == 0L) 1f / effective.fps else (now - last) * 1e-9f
                     last = now
                     next = if (next == 0L || now - next >= period) now + period else next + period
                     motion.update(if (playing) audio.read() else 0, playing, seconds,
-                        settings.sensitivity, settings.speed)
+                        effective.sensitivity, effective.speed)
                     frame.longValue = now
                     // Sleep through surplus display refreshes, especially on 120 Hz phones.
-                    if (settings.fps < 60) delay(period / 1_000_000L - 12)
+                    if (effective.fps < 60) delay(period / 1_000_000L - 12)
                 } while (playing || motion.amount() > 0f)
             } finally {
                 if (playing) audio.detach()
@@ -114,7 +121,7 @@ fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact:
             onDrawBehind {
                 // Observe frame state only during drawing. Text and controls stay cached.
                 if (frame.longValue != 0L && motion.amount() > 0f)
-                    painter.draw(drawContext.canvas.nativeCanvas, motion, settings)
+                    painter.draw(drawContext.canvas.nativeCanvas, motion, effective)
             }
         })
 }

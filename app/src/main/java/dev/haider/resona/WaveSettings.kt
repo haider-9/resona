@@ -59,8 +59,7 @@ fun WaveDialog(initial: WaveSettings, dismiss: () -> Unit, save: (WaveSettings) 
                     WaveSlider("Glow", draft.glow, 0f..1f) { draft = draft.copy(glow = it) }
                     WaveSlider("Reach", draft.reach, .25f..1f) { draft = draft.copy(reach = it) }
                     WaveSlider("Speed", draft.speed, .4f..2f) { draft = draft.copy(speed = it) }
-                    Text("Motion pauses in Battery Saver and when system animations are disabled.",
-                        style = MaterialTheme.typography.bodySmall)
+                    Text("Motion pauses in Battery Saver and when system animations are disabled.", style = MaterialTheme.typography.bodySmall)
                 }
                 TextButton(onClick = { draft = WaveSettings() }) { Text("Restore defaults") }
             }

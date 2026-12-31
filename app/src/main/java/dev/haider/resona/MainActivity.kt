@@ -1,17 +1,20 @@
 package dev.haider.resona
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.widget.TextClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,18 +26,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.*
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import kotlinx.coroutines.Dispatchers
@@ -43,19 +51,12 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.sin
 
-internal val accent = Color(0xFFCDB1FF)
-internal val quiet = Color(0xFFB4AFC1)
-private val backdrop = Color(0xFF0B0B11)
-private val card = Color(0xFF13131C)
-private val colors = darkColorScheme(primary = accent, onPrimary = Color(0xFF241338),
-    background = backdrop, surface = card, onSurface = Color.White, onBackground = Color.White)
-
 class MainActivity : ComponentActivity() {
     private val model by viewModels<PlayerModel>()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { Resona(model, false) }
+        setContent { Resona(model, locked = false) }
     }
 }
 
@@ -64,17 +65,18 @@ class LockPlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { Resona(model, true) }
+        setContent { Resona(model, locked = true) }
     }
 }
 
 @Composable
 private fun Resona(model: PlayerModel, locked: Boolean) {
+    var artworkTint by remember { mutableStateOf<Color?>(null) }
     LifecycleResumeEffect(model) {
         model.refreshPreferences()
         onPauseOrDispose { }
     }
-    MaterialTheme(colorScheme = colors) {
+    ResonaTheme(model.appearance.toPrefs(), artwork = artworkTint) {
         val notices = remember { SnackbarHostState() }
         LaunchedEffect(model.error) {
             model.error?.let {
@@ -82,16 +84,18 @@ private fun Resona(model: PlayerModel, locked: Boolean) {
                 model.error = null
             }
         }
-        Scaffold(snackbarHost = { SnackbarHost(notices) }, containerColor = backdrop) { padding ->
+        Scaffold(snackbarHost = { SnackbarHost(notices) }, containerColor = c.background) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
+                val holder = rememberSaveableStateHolder()
                 when {
-                    locked -> LockPage(model)
+                    locked -> LockPage(model) { artworkTint = it }
+                    model.recovery != null -> Recovery(model, requireNotNull(model.recovery))
                     model.editing != null -> Editor(model)
-                    else -> Library(model)
+                    else -> holder.SaveableStateProvider("library") { Library(model) { artworkTint = it } }
                 }
                 if (model.busy) {
                     BackHandler {}
-                    Surface(Modifier.fillMaxSize().clickable(enabled = true) {}, color = backdrop.copy(.82f)) {
+                    Surface(Modifier.fillMaxSize().clickable(enabled = true) {}, color = c.background.copy(.82f)) {
                         Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     }
                 }
@@ -101,89 +105,113 @@ private fun Resona(model: PlayerModel, locked: Boolean) {
 }
 
 @Composable
-fun Glyph(image: ImageVector, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick) { Icon(image, label) }
+fun GlyphButton(image: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color = LocalContentColor.current, onClick: () -> Unit) {
+    IconButton(onClick = onClick) { Icon(image, label, tint = tint) }
 }
 
 @Composable
-private fun Library(model: PlayerModel) {
-    val context = LocalContext.current
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), model::add)
-    val add = { picker.launch(arrayOf("audio/mpeg", "audio/mp3")) }
-    var showWaves by rememberSaveable { mutableStateOf(false) }
-    if (showWaves) {
-        WaveDialog(model.waves, dismiss = { showWaves = false }) {
-            model.saveWaves(it)
-            showWaves = false
+private fun Library(model: PlayerModel, onTint: (Color?) -> Unit) {
+    val add = importActions(model)
+    val pages = rememberSaveableStateHolder()
+    var showAppearance by rememberSaveable { mutableStateOf(false) }
+    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+
+    if (showAppearance) {
+        AppearanceSheet(model.appearance, model.waves, onDismiss = { showAppearance = false }) { appearance, waves ->
+            model.saveAppearance(appearance)
+            model.saveWaves(waves)
+            showAppearance = false
         }
     }
+
     val active = model.current ?: model.songs.firstOrNull()
-    Column(Modifier.fillMaxSize()) {
-        val backup = model.recovery
-        if (backup != null) {
-            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Recover your original", style = MaterialTheme.typography.headlineSmall)
-                Text("An edit was interrupted. Restore the saved original before continuing.")
-                Text(model.songs.find { it.uri == backup }?.title ?: "MP3", color = quiet)
-                Button(onClick = { model.write(true) }, enabled = model.player != null) { Text("Restore original") }
-            }
-        } else if (active == null) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Box(Modifier.size(184.dp).background(Brush.radialGradient(listOf(
-                    Color(0xFF5B497C), Color.Transparent))), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Album, null, Modifier.size(112.dp), tint = accent)
-                }
-                Text("Your music, your covers", fontSize = 25.sp, fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center)
-                Spacer(Modifier.height(12.dp))
-                Text("Open songs from your phone to play them or change their cover art.",
-                    textAlign = TextAlign.Center, color = quiet)
-                Spacer(Modifier.height(26.dp))
-                Button(onClick = add) { Text("Choose MP3s", Modifier.padding(6.dp)) }
-            }
+    val back = { showNowPlaying = false }
+    BackHandler(showNowPlaying, onBack = back)
+
+    AnimatedContent(targetState = showNowPlaying && active != null, label = "player") { expanded ->
+        if (expanded && active != null) {
+            NowPlayingScreen(model, active, onBack = back, onTint = onTint)
         } else {
-            MusicLibrary(model, active, add, { showWaves = true }) {
-                context.startActivity(Intent(context, LockPlayerActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            Column(Modifier.fillMaxSize()) {
+                ScanNotice(model)
+                if (!model.snapshot.ready) {
+                    if (!model.snapshot.loadError) LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (active == null) {
+                    EmptyLibrary(add) { showAppearance = true }
+                } else pages.SaveableStateProvider("tabs") {
+                    MusicLibrary(model, active, add, { showAppearance = true }) { showNowPlaying = true }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun LockPage(model: PlayerModel) {
-    val activity = LocalContext.current as LockPlayerActivity
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
-        Color(0xFF04050B), Color(0xFF090C18), Color(0xFF232541), Color(0xFF0D1021))))) {
-        Canvas(Modifier.fillMaxSize()) {
-            repeat(3) { layer ->
-                val path = Path()
-                path.moveTo(0f, size.height)
-                for (i in 0..100) {
-                    val y = .80f + layer * .055f + .034f * sin(i * .054f + layer * 2f) +
-                        .009f * sin(i * .19f + layer) + .002f * sin(i * 1.15f)
-                    path.lineTo(size.width * i / 100, size.height * y)
-                }
-                path.lineTo(size.width, size.height)
-                path.close()
-                drawPath(path, Color(0xFF050818).copy(alpha = .4f + .23f * layer))
-            }
+private fun EmptyLibrary(add: ImportActions, openAppearance: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Resona", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            Action(Icons.Rounded.Palette, "Appearance", onClick = openAppearance)
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
-            Icon(Icons.Rounded.Lock, null, tint = quiet)
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Clock("h:mm", "HH:mm", 78)
-                Clock("EEE, MMM d", "EEE, MMM d", 19)
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+        ) {
+            Medallion(size = 140, selected = true, lobes = 12) {
+                Icon(Icons.Rounded.MusicNote, null, Modifier.size(64.dp))
             }
-            val track = model.current
-            if (track != null) PlayerCard(model, track)
-            else Text("Open a song in Resona", color = quiet)
+            Spacer(Modifier.height(28.dp))
+            Text("Your music, your way", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Open songs from your phone to play them, shape the look, and make Resona feel like yours.",
+                textAlign = TextAlign.Center, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge,
+            )
+            Spacer(Modifier.height(28.dp))
+            Button(onClick = add.files, shape = controlShape, contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)) {
+                Icon(Icons.Rounded.Add, null)
+                Spacer(Modifier.width(10.dp))
+                Text("Choose MP3s")
+            }
+            OutlinedButton(onClick = add.folder, shape = controlShape) { Text("Add folder") }
+            TextButton(onClick = add.manage) { Text("Manage folders") }
+        }
+    }
+}
+
+@Composable
+private fun LockPage(model: PlayerModel, onTint: (Color?) -> Unit) {
+    val activity = LocalContext.current as LockPlayerActivity
+    val track = model.current
+    var tint by remember(track?.uri) { mutableStateOf<Color?>(null) }
+    val base = tint ?: c.primary
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(lerp(c.background, base, .10f), c.background, lerp(c.background, base, .18f)))
+        )
+    ) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            Icon(Icons.Rounded.Lock, null, tint = c.onSurfaceVariant)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Leave this player open when you lock the phone.",
+                ClockText("h:mm", "HH:mm", 78)
+                ClockText("EEE, MMM d", "EEE, MMM d", 19)
+            }
+            if (track != null) {
+                LockPlayerCard(model, track, onArtworkTint = { tint = it; onTint(it) })
+            } else {
+                Panel(Modifier.padding(horizontal = 10.dp)) {
+                    Text("Open a song in Resona", color = c.onSurfaceVariant)
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    "Leave this player open when you lock the phone.",
                     modifier = Modifier.padding(horizontal = 24.dp), textAlign = TextAlign.Center,
-                    color = quiet, style = MaterialTheme.typography.bodySmall)
+                    color = c.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                )
                 TextButton(onClick = { activity.finish() }) { Text("Close player") }
             }
         }
@@ -191,12 +219,12 @@ private fun LockPage(model: PlayerModel) {
 }
 
 @Composable
-private fun Clock(short: String, long: String, size: Int) {
+private fun ClockText(short: String, long: String, size: Int) {
     AndroidView(factory = { context ->
         TextClock(context).apply {
             format12Hour = short
             format24Hour = long
-            typeface = android.graphics.Typeface.create("sans-serif-light", 0)
+            typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
             textSize = size.toFloat()
             setTextColor(android.graphics.Color.WHITE)
         }
@@ -204,11 +232,12 @@ private fun Clock(short: String, long: String, size: Int) {
 }
 
 @Composable
-internal fun Artwork(model: PlayerModel, uri: Uri, size: Dp, onTint: ((Color?) -> Unit)? = null) {
-    val cover by produceState<android.graphics.Bitmap?>(null, uri, model.revision, size) {
+internal fun Artwork(model: PlayerModel, track: Track, size: Dp, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(18.dp), onTint: ((Color?) -> Unit)? = null) {
+    val uri = track.uri
+    val cover by produceState<android.graphics.Bitmap?>(null, uri, track.revision, model.revision, size) {
         value = null
         value = withContext(Dispatchers.IO) {
-            runCatching { model.store.artwork(uri, if (size > 60.dp) 360 else 160) }.getOrNull()
+            runCatching { model.store.artwork(uri, if (size > 80.dp) 480 else 180, track.revision) }.getOrNull()
         }
     }
     if (onTint != null) {
@@ -221,26 +250,25 @@ internal fun Artwork(model: PlayerModel, uri: Uri, size: Dp, onTint: ((Color?) -
             })
         }
     }
-    Box(Modifier.size(size).clip(RoundedCornerShape(18)).background(Color(0xFF312A40)),
-        contentAlignment = Alignment.Center) {
-        cover?.let { Image(it.asImageBitmap(), "Current cover", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            ?: Icon(Icons.Rounded.Album, null, Modifier.fillMaxSize(.6f), tint = accent)
+    Box(Modifier.size(size).clip(shape).background(c.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+        cover?.let { Image(it.asImageBitmap(), "Album artwork", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            ?: Icon(Icons.Rounded.Album, null, Modifier.fillMaxSize(.56f), tint = c.primary)
     }
 }
 
-// Fallback for disabled animations and Battery Saver.
 @Composable
 fun StaticAura(tint: Color?) {
-    Canvas(Modifier.fillMaxSize()) {
-        val palette = listOf(Color(0xFFFFA89D), Color(0xFFB295FF), Color(0xFF72B9FF),
-            Color(0xFFAA75E8), Color(0xFFFFA89D)).map { if (tint == null) it else lerp(it, tint, .32f) }
+    val p = resonaPrefs
+    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+        val base = listOf(Color(0xFFFFA89D), Color(0xFFB295FF), Color(0xFF72B9FF), Color(0xFFAA75E8), Color(0xFFFFA89D))
+        val palette = base.map { if (tint == null) it else lerp(it, tint, .32f) }
         val width = size.width
         val height = size.height
         val ink = Brush.sweepGradient(palette, center)
         val margin = 12.dp.toPx()
         repeat(3) { i ->
             val shift = i * 5.dp.toPx()
-            val path = Path().apply {
+            val path = androidx.compose.ui.graphics.Path().apply {
                 moveTo(margin, height * .34f)
                 cubicTo(-shift, height * .14f, width * .20f, -shift, width * .38f, margin + shift)
                 cubicTo(width * .66f, height * .23f, width * .72f, -shift, width * .85f, margin + shift)
@@ -250,58 +278,129 @@ fun StaticAura(tint: Color?) {
                 cubicTo(-shift, height * .83f, margin + shift, height * .63f, margin, height * .34f)
                 close()
             }
-            drawPath(path, ink, alpha = .23f + i * .17f)
+            drawPath(path, ink, alpha = if (p.styleEnum == ResonaStyle.ZZZ) .18f + i * .12f else .23f + i * .17f)
         }
     }
 }
 
 @Composable
-private fun PlayerCard(model: PlayerModel, track: Track) {
-    val player = model.player
-    val liked = track.uri.toString() in model.favorites
-    var tint by remember(track) { mutableStateOf<Color?>(null) }
-    Box(Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 520.dp).fillMaxWidth()) {
-        Box(Modifier.matchParentSize()) {
+private fun NowPlayingScreen(model: PlayerModel, track: Track, onBack: () -> Unit, onTint: (Color?) -> Unit) {
+    val p = resonaPrefs
+    var tint by remember(track.uri) { mutableStateOf<Color?>(null) }
+    val base = tint ?: c.primary
+    val bg = Brush.verticalGradient(listOf(lerp(c.background, base, .16f), c.background, lerp(c.surfaceContainer, base, .10f)))
+
+    Column(Modifier.fillMaxSize().background(bg).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BackAction(onBack)
+            Text("Now playing", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            val context = LocalContext.current
+            Action(Icons.Rounded.Lock, "Open lock player") {
+                context.startActivity(Intent(context, LockPlayerActivity::class.java))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
             OrganicAura(tint, model.playing && !model.busy, model.waves)
+            Box(Modifier.fillMaxSize().padding(18.dp), contentAlignment = Alignment.Center) {
+                val artShape = when (p.styleEnum) {
+                    ResonaStyle.COOKIE -> CookieShape(12, if (model.playing) 1f else .35f)
+                    ResonaStyle.ZZZ -> androidx.compose.foundation.shape.CutCornerShape(28.dp)
+                    ResonaStyle.EDITORIAL -> RoundedCornerShape(12.dp)
+                    ResonaStyle.MATERIAL -> RoundedCornerShape(32.dp)
+                }
+                Artwork(model, track, 320.dp, shape = artShape) { tint = it; onTint(it) }
+            }
         }
-        Column(Modifier.padding(horizontal = 26.dp, vertical = 38.dp).fillMaxWidth()
-            .background(card, RoundedCornerShape(28.dp)).padding(horizontal = 16.dp, vertical = 18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Artwork(model, track.uri, 82.dp) { tint = it }
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(track.title, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 26.sp,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(track.artist.ifBlank { "Unknown artist" }, color = quiet, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                }
-                Glyph(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    if (liked) "Remove favorite" else "Add favorite") { model.favorite(track) }
+
+        Spacer(Modifier.height(12.dp))
+        Text(track.title, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        Text(track.artist.ifBlank { "Unknown artist" }, style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(18.dp))
+
+        SeekBar(model, track)
+        Spacer(Modifier.height(14.dp))
+        TransportRow(model, track, large = true)
+        Spacer(Modifier.height(18.dp))
+
+        TextButton(onClick = { model.startEdit(track) }) {
+            Icon(Icons.Rounded.Edit, null)
+            Text("Find cover online", Modifier.padding(start = 8.dp))
+        }
+        Panel {
+            val route = listOfNotNull(track.album.takeIf { it.isNotBlank() }, track.genre.takeIf { it.isNotBlank() }, track.composer.takeIf { it.isNotBlank() })
+            SettingRow("Album", track.album.ifBlank { "Unknown album" })
+            if (track.genre.isNotBlank()) SettingRow("Genre", track.genre)
+            if (track.composer.isNotBlank()) SettingRow("Composer", track.composer)
+            if (route.isEmpty()) Text("This track has limited embedded metadata.", color = c.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(18.dp))
+    }
+}
+
+@Composable
+private fun TransportRow(model: PlayerModel, track: Track, large: Boolean) {
+    val player = model.player
+    val liked = track.id in model.favorites
+    val p = resonaPrefs
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        IconToggle(active = model.shuffle, activeIcon = Icons.Rounded.Shuffle, inactiveIcon = Icons.Rounded.Shuffle, desc = "Shuffle") {
+            player?.shuffleModeEnabled = !model.shuffle
+        }
+        Action(Icons.Rounded.SkipPrevious, "Previous", tint = c.onSurface) { player?.seekToPrevious() }
+
+        val playShape = when (p.styleEnum) {
+            ResonaStyle.COOKIE -> CookieShape(if (model.playing) 6 else 12, 1f)
+            else -> controlShape
+        }
+        val interaction = remember { MutableInteractionSource() }
+        val pressed by interaction.collectIsPressedAsState()
+        val scale by animateFloatAsState(if (pressed && motionEnabled(p)) .94f else 1f, if (motionEnabled(p)) spring(.55f, 500f) else spring(), label = "play")
+        Surface(
+            onClick = model::toggle,
+            modifier = Modifier.size(if (large) 84.dp else 58.dp).scale(scale),
+            shape = playShape,
+            color = c.primaryContainer,
+            contentColor = c.onPrimaryContainer,
+            interactionSource = interaction,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (model.playing) "Pause" else "Play", Modifier.size(if (large) 38.dp else 28.dp))
             }
-            Seek(model, track)
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                CompositionLocalProvider(LocalContentColor provides if (model.shuffle) accent else quiet) {
-                    Glyph(Icons.Rounded.Shuffle, "Shuffle") { player?.shuffleModeEnabled = !model.shuffle }
-                }
-                Glyph(Icons.Rounded.SkipPrevious, "Previous") { player?.seekToPrevious() }
-                FilledIconButton(onClick = model::toggle, modifier = Modifier.size(52.dp), shape = CircleShape) {
-                    Icon(if (model.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        if (model.playing) "Pause" else "Play", Modifier.size(30.dp))
-                }
-                Glyph(Icons.Rounded.SkipNext, "Next") { player?.seekToNext() }
-                CompositionLocalProvider(LocalContentColor provides if (model.repeat != 0) accent else quiet) {
-                    Glyph(if (model.repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        "Repeat") { player?.repeatMode = (model.repeat + 1) % 3 }
-                }
-            }
+        }
+
+        Action(Icons.Rounded.SkipNext, "Next", tint = c.onSurface) { player?.seekToNext() }
+        IconToggle(
+            active = model.repeat != 0,
+            activeIcon = if (model.repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+            inactiveIcon = Icons.Rounded.Repeat,
+            desc = "Repeat",
+        ) { player?.repeatMode = (model.repeat + 1) % 3 }
+    }
+    if (large) {
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            IconToggle(liked, Icons.Rounded.Favorite, Icons.Rounded.FavoriteBorder, if (liked) "Remove favorite" else "Add favorite") { model.favorite(track) }
         }
     }
 }
 
-private fun timestamp(millis: Long) = String.format(Locale.ROOT, "%d:%02d", millis / 60000, millis / 1000 % 60)
+@Composable
+private fun IconToggle(active: Boolean, activeIcon: androidx.compose.ui.graphics.vector.ImageVector, inactiveIcon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(if (active) activeIcon else inactiveIcon, desc, tint = if (active) c.primary else c.onSurfaceVariant)
+    }
+}
+
+private fun timestamp(millis: Long): String {
+    val total = (millis / 1000).coerceAtLeast(0)
+    return String.format(Locale.ROOT, "%d:%02d", total / 60, total % 60)
+}
 
 @Composable
-private fun Seek(model: PlayerModel, track: Track) {
+internal fun SeekBar(model: PlayerModel, track: Track) {
     val player = model.player ?: return
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var position by remember(track) { mutableLongStateOf(0L) }
@@ -318,15 +417,40 @@ private fun Seek(model: PlayerModel, track: Track) {
         }
     }
     val value = dragging ?: position.toFloat()
-    Slider(value.coerceIn(0f, total.coerceAtLeast(1).toFloat()), onValueChange = { dragging = it },
-        valueRange = 0f..total.coerceAtLeast(1).toFloat(), enabled = total > 0,
+    Slider(
+        value = value.coerceIn(0f, total.coerceAtLeast(1).toFloat()),
+        onValueChange = { dragging = it },
+        valueRange = 0f..total.coerceAtLeast(1).toFloat(),
+        enabled = total > 0,
         onValueChangeFinished = {
             position = (dragging ?: value).toLong()
             player.seekTo(position)
             dragging = null
-        })
+        },
+    )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(timestamp(value.toLong()), fontSize = 12.sp, color = quiet)
-        Text(timestamp(total), fontSize = 12.sp, color = quiet)
+        Text(timestamp(value.toLong()), style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
+        Text(timestamp(total), style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun LockPlayerCard(model: PlayerModel, track: Track, onArtworkTint: (Color?) -> Unit) {
+    var tint by remember(track.uri) { mutableStateOf<Color?>(null) }
+    Box(Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 520.dp).fillMaxWidth()) {
+        Box(Modifier.matchParentSize()) { OrganicAura(tint, model.playing && !model.busy, model.waves) }
+        Panel(Modifier.padding(horizontal = 10.dp, vertical = 20.dp), tonal = true) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Artwork(model, track, 84.dp) { tint = it; onArtworkTint(it) }
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text(track.title, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(track.artist.ifBlank { "Unknown artist" }, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            SeekBar(model, track)
+            Spacer(Modifier.height(6.dp))
+            TransportRow(model, track, large = false)
+        }
     }
 }

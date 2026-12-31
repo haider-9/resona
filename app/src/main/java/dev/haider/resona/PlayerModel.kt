@@ -18,11 +18,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
-    val store = CoverStore(app)
+    val library = LibraryRepository.get(app)
+    val store = library.store
+    var snapshot by mutableStateOf(library.state.value)
+        private set
+    val songs get() = snapshot.songs
+    val recovery get() = snapshot.recovery
+    val revision get() = snapshot.revision
+    var viewAll by mutableStateOf(false)
     private val preferences = app.getSharedPreferences("player", 0)
     private val connection = MediaController.Builder(app,
         SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
     var waves by mutableStateOf(WaveSettings.load(preferences))
+        private set
+    var appearance by mutableStateOf(AppearanceSettings.load(preferences))
         private set
 
     fun saveWaves(value: WaveSettings) {
@@ -30,9 +39,12 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         value.save(preferences)
     }
 
+    fun saveAppearance(value: AppearanceSettings) {
+        appearance = value
+        value.save(preferences)
+    }
+
     var player by mutableStateOf<MediaController?>(null)
-        private set
-    var songs by mutableStateOf(store.library())
         private set
     var playlists by mutableStateOf(readPlaylists())
         private set
@@ -44,17 +56,23 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     var playbackState by mutableIntStateOf(Player.STATE_IDLE)
     var repeat by mutableIntStateOf(Player.REPEAT_MODE_OFF)
     var shuffle by mutableStateOf(false)
-    var revision by mutableIntStateOf(0)
     var favorites by mutableStateOf(preferences.getStringSet("favorites", emptySet()).orEmpty().toSet())
     var error by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
-    var recovery by mutableStateOf(store.recovery)
     var editing by mutableStateOf<Track?>(null)
     var preview by mutableStateOf<Bitmap?>(null)
     var source by mutableStateOf<ResultImage?>(null)
     var query by mutableStateOf("")
     var albums by mutableStateOf(true)
-    var results by mutableStateOf<List<ResultImage>>(emptyList())
+    var results by mutableStateOf<List<Tile>>(emptyList())
+    var more by mutableStateOf<Map<String, String>>(emptyMap())
+    var writable by mutableStateOf<Uri?>(null)
+    var checking by mutableStateOf(false)
+    private var accessJob: Job? = null
+    private var request = 0L
+    private var previewRequest = 0L
+    private var retry: (() -> Unit)? = null
+    fun retrySearch() { retry?.invoke() ?: search() }
     var searching by mutableStateOf(false)
     var loading by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
@@ -63,17 +81,16 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     private var closed = false
 
     init {
-        // Upgrade previously imported songs once without requesting new permissions.
-        val missing = songs.filterNot { it.indexed }
-        if (missing.isNotEmpty() && recovery == null) viewModelScope.launch {
-            val updated = withContext(Dispatchers.IO) {
-                missing.associate { old ->
-                    old.uri to runCatching { store.readTrack(old.uri) }.getOrDefault(old)
+        viewModelScope.launch {
+            library.state.collect { state ->
+                val previous = snapshot
+                snapshot = state
+                if (state.ready && state.aliases.isNotEmpty() && (previous.aliases != state.aliases || previous === state)) {
+                    favorites = canonical(favorites).toSet()
+                    playlists = playlists.mapValues { canonical(it.value) }
                 }
+                if (previous.songs !== state.songs) player?.let(::sync)
             }
-            songs = songs.map { if (it.indexed) it else updated[it.uri] ?: it }
-            store.persist(songs)
-            player?.let { sync(it) }
         }
         connection.addListener({
             if (!closed) try {
@@ -110,14 +127,19 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
 
     private fun sync(p: Player) {
         val id = p.currentMediaItem?.mediaId
-        current = songs.find { it.uri.toString() == id }
+        current = snapshot.byId[id] ?: current?.takeIf { it.id == id }
         playing = p.isPlaying
         playbackState = p.playbackState
         repeat = p.repeatMode
         shuffle = p.shuffleModeEnabled
     }
 
-    override fun onEvents(player: Player, events: Player.Events) = sync(player)
+    override fun onEvents(player: Player, events: Player.Events) {
+        sync(player)
+        if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+            getApplication<Application>().traceCounts("timeline", "items=${player.mediaItemCount} index=${player.currentMediaItemIndex}")
+        }
+    }
     override fun onPlayerError(error: PlaybackException) {
         this.error = "Playback failed. Check the file or reopen it from Files."
     }
@@ -128,34 +150,19 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }
 
     private fun item(track: Track) = MediaItem.Builder()
-        .setUri(track.uri).setMediaId(track.uri.toString())
+        .setUri(track.uri).setMediaId(track.id)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title)
             .setArtist(track.artist).setAlbumTitle(track.album).build()).build()
-
-    fun add(uris: List<Uri>) {
-        if (uris.isEmpty() || busy) return
-        busy = true
-        viewModelScope.launch {
-            try {
-                val imports = withContext(Dispatchers.IO) {
-                    uris.distinct().mapNotNull { uri -> runCatching { store.import(uri) }.getOrNull() }
-                }
-                if (imports.size < uris.distinct().size) error = "Some files could not be opened as MP3s."
-                songs = (songs + imports).associateBy { it.uri }.values.toList()
-                store.persist(songs)
-
-                if (imports.isNotEmpty() && current == null) select(imports.first(), false)
-            } finally { busy = false }
-        }
-    }
 
     fun select(track: Track, play: Boolean = true, position: Long = 0,
                queue: List<Track> = songs) {
         if (recovery != null) return
         val p = player ?: return
-        val index = queue.indexOfFirst { it.uri == track.uri }
+        val index = queueIndex(track.id, queue.map { it.id })
         if (index < 0) return
+        library.queueChanged(queue.mapTo(hashSetOf()) { it.location })
         p.setMediaItems(queue.map(::item), index, position)
+        getApplication<Application>().traceCounts("queue", "requested=${queue.size} index=$index actual=${p.mediaItemCount}")
         p.playWhenReady = play
         p.prepare()
     }
@@ -173,14 +180,16 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         }
     }
 
+    private fun canonical(ids: Collection<String>) = ids.map { snapshot.aliases[it] ?: it }.distinct()
+
     fun refreshPreferences() {
         waves = WaveSettings.load(preferences)
-        favorites = preferences.getStringSet("favorites", emptySet()).orEmpty().toSet()
+        favorites = canonical(preferences.getStringSet("favorites", emptySet()).orEmpty()).toSet()
     }
 
     fun favorite(track: Track) {
-        val key = track.uri.toString()
-        val existing = preferences.getStringSet("favorites", emptySet()).orEmpty()
+        val key = track.id
+        val existing = canonical(preferences.getStringSet("favorites", emptySet()).orEmpty()).toSet()
         favorites = if (key in existing) existing - key else existing + key
         preferences.edit().putStringSet("favorites", favorites).apply()
     }
@@ -188,88 +197,135 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     fun startEdit(track: Track) {
         closeEdit()
         editing = track
-        query = listOf(track.album.ifBlank { track.title }, track.artist).filter { it.isNotBlank() }.joinToString(" ")
+        query = track.suggestion().take(180)
         albums = true
+        checking = true
+        accessJob = viewModelScope.launch {
+            try { writable = library.writable(track) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { writable = null }
+            finally { if (isActive) checking = false }
+        }
     }
 
     fun closeEdit() {
-        imageJob?.cancel()
+        accessJob?.cancel()
+        writable = null
         resetResults()
-        preview = null
-        source = null
         editing = null
-        loading = false
     }
 
     fun resetResults() {
+        request++
+        previewRequest++
+        imageJob?.cancel()
         searchJob?.cancel()
+        preview = null
+        source = null
         results = emptyList()
+        more = emptyMap()
+        retry = null
+        loading = false
         searching = false
         message = null
     }
 
-    fun search() {
-        resetResults()
-        if (query.isBlank()) return
-        val phrase = query
-        val albumSearch = albums
+    fun search(append: Boolean = false) {
+        val phrase = query.trim()
+        val track = editing ?: return
+        if (phrase.isBlank() || loading || searching) return
+        if (!append) resetResults()
+        val version = ++request
+        val token = more
+        val catalogue = albums
+        fun valid() = request == version && track == editing && phrase == query.trim() && catalogue == albums
         searching = true
+        message = null
+        retry = { search(append) }
         searchJob = viewModelScope.launch {
             try {
-                results = CoverSearch.search(phrase, albumSearch)
-                if (results.isEmpty()) message = "No matches. Try another search or choose a local photo."
+                val page = CoverSearch.search(phrase, catalogue, token)
+                if (!valid()) return@launch
+                getApplication<Application>().traceCounts("art", "candidates=${page.images.size}")
+                val tiles = page.images.map { candidate -> async { CoverSearch.tile(candidate) } }
+                val loaded = mutableListOf<Tile>()
+                for (work in tiles) {
+                    val tile = work.await() ?: continue
+                    if (!valid()) return@launch
+                    loaded.add(tile)
+                    results = (results + tile).distinctBy { it.result.thumb }.takeLast(60)
+                }
+                if (!valid()) return@launch
+                more = page.next
+                val failed = loaded.filter { it.bitmap == null }
+                message = when {
+                    page.images.isEmpty() -> "No matches. Try another search or choose from device."
+                    loaded.isEmpty() -> "No album covers available. Try Web images or choose from device."
+                    failed.size == loaded.size -> "All previews failed. ${failed.first().failure}"
+                    failed.isNotEmpty() -> "${failed.size} previews failed. ${failed.first().failure}"
+                    else -> null
+                }
+                getApplication<Application>().traceCounts("art", "decoded=${loaded.size - failed.size} failed=${failed.size}")
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { message = "Search unavailable. Check your connection or use a local photo." }
-            finally { if (isActive) searching = false }
+            catch (e: Exception) { if (valid()) message = feedback(e) }
+            finally { if (valid()) searching = false }
         }
     }
 
     fun choose(uri: Uri? = null, result: ResultImage? = null) {
-        if (editing == null) return
+        val track = editing ?: return
+        val version = ++previewRequest
         imageJob?.cancel()
         loading = true
         message = null
+        retry = { choose(uri, result) }
         imageJob = viewModelScope.launch {
             try {
-                preview = if (uri != null) withContext(Dispatchers.IO) { store.image(uri) }
-                    else CoverSearch.bitmap(requireNotNull(result).image, 1200)
-                source = result
+                val bitmap = if (uri != null) withContext(Dispatchers.IO) { store.image(uri) }
+                    else CoverSearch.preview(requireNotNull(result))
+                ensureActive()
+                if (version == previewRequest && editing == track) {
+                    preview = bitmap
+                    source = result
+                }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { message = "Could not open this image. Choose another one." }
-            finally { if (isActive) loading = false }
+            catch (e: Exception) {
+                if (version == previewRequest) message = if (uri == null) feedback(e)
+                    else "Could not open this image. Choose a supported image up to 16 MiB."
+            } finally { if (version == previewRequest) loading = false }
         }
     }
 
     fun write(restore: Boolean = false) {
         if (busy) return
-        val target = if (restore) recovery else editing?.uri
-        if (target == null) return
+        val target = (if (restore) recovery else writable) ?: return
         val image = preview
         if (!restore && image == null) return
-        val p = player ?: return
-        val track = current
-        val position = p.currentPosition
-        val resume = p.isPlaying
-        val byId = songs.associateBy { it.uri.toString() }
-        val queue = (0 until p.mediaItemCount).mapNotNull { byId[p.getMediaItemAt(it).mediaId] }
+        val p = player
+        if (p == null && !restore) return
+        val id = p?.currentMediaItem?.mediaId
+        val position = p?.currentPosition ?: 0
+        val resume = p?.playWhenReady == true
         busy = true
-        p.pause()
-        p.clearMediaItems()
+        // Stop releases the open data source while retaining the exact Media3 timeline.
+        p?.pause()
+        p?.stop()
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO + NonCancellable) {
-                    if (restore) store.restore() else store.save(target, requireNotNull(image))
-                }
-                revision++
+                library.edit(target, image, restore)
                 closeEdit()
                 error = if (restore) "Original MP3 restored." else "Cover saved to the MP3."
             } catch (e: Exception) {
-                error = e.message?.takeIf { it.isNotBlank() } ?: "Unable to update the MP3."
+                error = if (restore) "Restore failed. Reconnect the original location and retry."
+                    else e.message ?: "Unable to update the MP3."
             } finally {
-                recovery = store.recovery
                 busy = false
-                if (recovery != null) closeEdit()
-                if (!closed && track != null && recovery == null) select(track, resume, position, queue)
+                if (store.recovery != null) closeEdit()
+                if (!closed && p != null && id != null && p.currentMediaItem?.mediaId == id && store.recovery == null) {
+                    p.seekTo(position)
+                    p.prepare()
+                    p.playWhenReady = resume
+                }
             }
         }
     }

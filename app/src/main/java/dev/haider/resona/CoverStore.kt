@@ -1,26 +1,20 @@
 package dev.haider.resona
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.content.ContentUris
-import org.json.JSONArray
-import org.json.JSONObject
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.util.LruCache
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.*
 import java.nio.ByteBuffer
-import java.security.MessageDigest
-
-data class Track(
-    val uri: Uri, val title: String, val artist: String, val album: String,
-    val genre: String = "", val composer: String = "", val folder: String = "",
-    val indexed: Boolean = true
-)
 
 fun decode(bytes: ByteArray, limit: Int): Bitmap =
     ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
@@ -51,44 +45,8 @@ class CoverStore(private val context: Context) {
     private val staged = File(context.cacheDir, "edited.mp3")
     val recovery: Uri? get() = prefs.getString("pending", null)?.let(Uri::parse)
 
-    fun library(): List<Track> {
-        val list = JSONArray(prefs.getString("songs", "[]")!!)
-        return List(list.length()) {
-            val item = list.getJSONObject(it)
-            Track(Uri.parse(item.getString("uri")), item.getString("title"),
-                item.getString("artist"), item.getString("album"),
-                item.optString("genre"), item.optString("composer"), item.optString("folder"),
-                indexed = item.has("folder"))
-        }
-    }
-
-    fun persist(tracks: List<Track>) {
-        val list = JSONArray()
-        tracks.forEach { track ->
-            list.put(JSONObject().put("uri", track.uri.toString()).put("title", track.title)
-                .put("artist", track.artist).put("album", track.album)
-                .put("genre", track.genre).put("composer", track.composer)
-                .apply { if (track.indexed) put("folder", track.folder) })
-        }
-        prefs.edit().putString("songs", list.toString()).apply()
-    }
-
-    fun import(uri: Uri): Track {
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        try {
-            resolver.takePersistableUriPermission(uri, flags)
-        } catch (_: SecurityException) {
-            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        return readTrack(uri)
-    }
-
     private fun folder(uri: Uri): String {
         val id = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull().orEmpty()
-        if (uri.authority == "com.android.externalstorage.documents") {
-            val path = id.substringAfter(':', "")
-            return path.substringBeforeLast('/', "").ifBlank { id.substringBefore(':') }
-        }
         // Media document IDs are opaque. Ask the provider for a relative path if it exposes one.
         val media = if (uri.authority == "com.android.providers.media.documents" && id.startsWith("audio:")) {
             id.substringAfter(':').toLongOrNull()?.let { ContentUris.withAppendedId(
@@ -105,93 +63,89 @@ class CoverStore(private val context: Context) {
         }.orEmpty()
     }
 
-    fun readTrack(uri: Uri): Track {
-        val filename = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+    private fun hasMp3(uri: Uri): Boolean {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(context, uri, null)
+            (0 until extractor.trackCount).any {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == "audio/mpeg"
+            }
+        } finally { extractor.release() }
+    }
+
+    fun readTrack(doc: Document): Track {
+        val uri = Uri.parse(doc.uri)
+        val fallback = doc.name.substringBeforeLast('.').ifBlank { "Untitled" }
+        val directory = doc.folder.ifBlank { runCatching { folder(uri) }.getOrDefault("") }
+        if (doc.bytes == 0L) throw InvalidAudio()
         val reader = MediaMetadataRetriever()
         try {
-            reader.setDataSource(context, uri)
-            fun field(key: Int) = reader.extractMetadata(key)?.trim().orEmpty()
-            require(field(MediaMetadataRetriever.METADATA_KEY_MIMETYPE) == "audio/mpeg" ||
-                filename?.endsWith(".mp3", true) == true) { "Choose an MP3 file." }
-            return Track(uri, field(MediaMetadataRetriever.METADATA_KEY_TITLE).ifEmpty {
-                filename?.substringBeforeLast('.') ?: "Untitled"
-            }, field(MediaMetadataRetriever.METADATA_KEY_ARTIST), field(MediaMetadataRetriever.METADATA_KEY_ALBUM),
-                field(MediaMetadataRetriever.METADATA_KEY_GENRE), field(MediaMetadataRetriever.METADATA_KEY_COMPOSER),
-                folder(uri))
+            val ready = try { reader.setDataSource(context, uri); true }
+                catch (e: SecurityException) { throw e }
+                catch (_: Exception) { false }
+            fun field(key: Int) = if (!ready) "" else runCatching {
+                reader.extractMetadata(key)?.trim().orEmpty()
+            }.getOrDefault("")
+            val mime = field(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+            val duration = field(MediaMetadataRetriever.METADATA_KEY_DURATION).toLongOrNull() ?: 0
+            if (mime != "audio/mpeg" || duration <= 0) {
+                val valid = try { hasMp3(uri) }
+                    catch (e: SecurityException) { throw e }
+                    catch (_: Exception) { false }
+                if (!valid) {
+                    if (mime.isNotEmpty() && mime != "audio/mpeg") throw UnsupportedAudio()
+                    throw InvalidAudio()
+                }
+            }
+            val title = field(MediaMetadataRetriever.METADATA_KEY_TITLE)
+            return Track(doc.uri, title.ifBlank { fallback }, field(MediaMetadataRetriever.METADATA_KEY_ARTIST),
+                field(MediaMetadataRetriever.METADATA_KEY_ALBUM), field(MediaMetadataRetriever.METADATA_KEY_GENRE),
+                field(MediaMetadataRetriever.METADATA_KEY_COMPOSER), directory, taggedTitle = title.isNotEmpty())
         } finally { reader.release() }
     }
 
-    fun artwork(uri: Uri, limit: Int): Bitmap? {
+    private val coverWorkers = Semaphore(3)
+    private val artwork = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+    private val empty = LruCache<String, Boolean>(1024)
+    @Volatile private var generation = 0L
+    fun invalidate() { generation++; artwork.evictAll(); empty.evictAll() }
+
+    suspend fun artwork(uri: Uri, limit: Int, revision: Long): Bitmap? = coverWorkers.withPermit {
+        val key = "$generation|$uri|$limit|$revision"
+        artwork.get(key)?.let { return@withPermit it }
+        if (empty.get(key) == true) return@withPermit null
         val reader = MediaMetadataRetriever()
         try {
             reader.setDataSource(context, uri)
-            return reader.embeddedPicture?.let { decode(it, limit) }
+            val bytes = reader.embeddedPicture
+            if (bytes == null || bytes.size > 16 * 1024 * 1024) {
+                empty.put(key, true)
+                null
+            } else decode(bytes, limit).also { artwork.put(key, it) }
         } finally { reader.release() }
     }
 
     private fun input(uri: Uri) = resolver.openInputStream(uri) ?: throw IOException("File unavailable")
     fun image(uri: Uri) = decode(input(uri).use { it.limitedBytes() }, 1200)
 
-    private fun digest(source: InputStream): ByteArray = source.use {
-        val hash = MessageDigest.getInstance("SHA-256")
-        val block = ByteArray(65536)
-        while (true) {
-            val count = it.read(block)
-            if (count < 0) break
-            hash.update(block, 0, count)
-        }
-        hash.digest()
-    }
-
-    private fun matches(uri: Uri, file: File) = digest(input(uri)).contentEquals(digest(file.inputStream()))
-
-    private fun writeAndCheck(uri: Uri, file: File) {
-        val output = resolver.openOutputStream(uri, "rwt") ?: throw IOException("Cannot edit this file.")
-        output.use { out -> file.inputStream().use { it.copyTo(out, 65536) } }
-        check(matches(uri, file)) { "The saved file could not be verified." }
-    }
-
-    private fun clearBackup() {
-        check(prefs.edit().remove("pending").commit())
-        original.delete()
-    }
+    private fun transaction(uri: Uri) = EditTransaction(original, staged, { input(uri) }, {
+        resolver.openOutputStream(uri, "rwt") ?: throw IOException("Cannot edit this file.")
+    }, { recovery != null }, { pending ->
+        val edit = prefs.edit()
+        if (pending) edit.putString("pending", uri.toString()) else edit.remove("pending")
+        check(edit.commit())
+    })
 
     @Synchronized fun restore() {
-        val uri = recovery ?: return
-        check(original.exists()) { "Backup missing." }
-        if (!matches(uri, original)) writeAndCheck(uri, original)
-        clearBackup()
+        recovery?.let { transaction(it).restore() }
     }
 
     @Synchronized fun save(uri: Uri, bitmap: Bitmap) {
-        check(recovery == null) { "Restore the previous MP3 first." }
-        check(resolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }) {
-            "This file is read-only. Reopen a writable local MP3 from Files."
-        }
         val jpeg = ByteArrayOutputStream().apply {
             check(bitmap.compress(Bitmap.CompressFormat.JPEG, 92, this))
         }.toByteArray()
-        try {
-            original.outputStream().use { file ->
-                input(uri).use { it.copyTo(file, 65536) }
-                file.fd.sync()
-            }
-            CoverTag.replace(original, staged, jpeg)
-            check(matches(uri, original)) { "The song changed during editing. Please retry." }
-            check(prefs.edit().putString("pending", uri.toString()).commit())
-            try {
-                writeAndCheck(uri, staged)
-            } catch (error: Exception) {
-                try { restore() } catch (_: Exception) {
-                    throw IOException("Save interrupted. Your original is backed up. Tap Restore.")
-                }
-                throw IOException("Save failed. Your original MP3 is intact.", error)
-            }
-            clearBackup()
-        } finally {
-            staged.delete()
-            if (recovery == null) original.delete()
-        }
+        transaction(uri).save(DocumentAccess(context).canWrite(uri), jpeg)
     }
 }

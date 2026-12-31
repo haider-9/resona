@@ -4,11 +4,12 @@ A local MP3 player and cover editor for Android 10 and newer. Choose the artwork
 
 ## Use
 
-1. Tap **Choose MP3s** and select one or more tracks in the Android file picker. Use a writable local folder when editing.
-2. Tap a song to play it and open Now Playing. Tap its pencil in the track list to change the cover.
-3. Choose **Albums** to search MusicBrainz and the Cover Art Archive, **Images** to search Wikimedia Commons, or **Choose from device** to open a local picture. Use the magnifying glass or the keyboard search key to run a search.
-4. Tap a result to preview the complete image. **Save to MP3** embeds it as a front-cover JPEG. Back returns to the results without changing the file.
-5. Tap the bottom mini player to reopen Now Playing. Keep it open while locking the phone, then wake the display. Android controls authentication and the appearance of its own media card.
+1. Tap **Add folder** on the empty screen or in the **+** menu. Leave **Include subfolders** on to scan the whole tree. Select a Music subfolder if Android restricts the storage root. For individual files, use **Choose MP3s** and long-press to select several in Files.
+2. Tracks appear in batches. Tap **View all N tracks** after importing to clear library search and open Tracks. Tap a song to queue the visible list in order. An import never starts playback or replaces the current queue.
+3. Tap the pencil next to a track or **Find cover online** in Now Playing. Choose **Albums** for MusicBrainz and Cover Art Archive, **Web images** for Wikimedia Commons, or **Choose from device** for a local image. Review or edit the suggested terms and submit using the magnifier, keyboard Search or **Find cover online**.
+4. Tap a result to preview it and review its source. Back returns to the results. Only **Save to MP3** replaces the embedded front cover. If the provider allows only reading, reselect a writable local copy or folder through Files.
+5. For more sources, tap **Search wider web** under Web images. This opens a browser search. Download a picture you have permission to use, return to Resona and tap **Choose downloaded image**.
+6. Tap the mini player to reopen Now Playing. Tap the lock icon there to open the optional lock player. Leave that screen open when locking the phone. Android controls authentication and its own media card.
 
 Resona supports background playback, seeking, repeat, shuffle and favorites. The main player and optional lock player show album-tinted waves that react to the decoded audio. No microphone access is needed.
 
@@ -18,9 +19,17 @@ Swipe between Favorites, Playlists, Tracks, Albums, Artists, Folders, Genres and
 
 In Playlists, use **Create playlist** to name a playlist and select tracks. Inside a playlist, the pencil edits membership and the trash icon removes the playlist without deleting MP3s. Play all and shuffle use the current list. Files with missing metadata or a provider that conceals the folder appear in the associated Unknown group.
 
+### Rescans and access
+
+Open **+ → Manage folders** to see source names, counts and scan status. Tap **Rescan** after adding, editing or moving songs. **Reconnect** asks for the same folder again if Android revokes permission. Reselect individual MP3s through **Choose MP3s**. A temporary grant can expire after restarting. A single folder grant is preferable for large collections.
+
+**Cancel** keeps completed batches. After an interruption or a partial scan, reconnect storage and rescan. An unexpectedly empty scan keeps the cached tracks as a safeguard against disconnected storage. **Remove from library** unlinks a folder without deleting audio or playlist references. Tracks also imported directly or through another selected folder stay available.
+
+The first launch upgrades the previous saved library to a local SQLite index in one transaction, retaining the old preferences and stable track IDs. Later launches read cached tracks without walking the folders. Do not clear app data or uninstall to migrate.
+
 ## Organic waves
 
-Tap the equalizer icon in the library, then choose **Off**, **15**, **30** (default) or **60** FPS. Adjust sensitivity, glow, reach and speed and tap **Apply**. Settings are shared by both players. Off uses a static glow. Battery Saver and disabled system animations also use the static glow.
+Open Appearance in the library, then choose **Off**, **15**, **30** (default) or **60** FPS. Adjust sensitivity, glow, reach and speed and tap **Apply**. Settings are shared by both players. Off uses a static glow. Battery Saver and disabled system animations also use the static glow.
 
 Bass pulses expand the contours, midrange energy changes their movement and high frequencies add smaller ripples. The waves retract on pause. Analysis runs only for a visible, active player. Standard mono and stereo 16-bit PCM playback drives the effect. Other output formats use gentle motion. Android's own media notification keeps its system appearance.
 
@@ -28,9 +37,9 @@ Bass pulses expand the contours, midrange energy changes their movement and high
 
 ## Files and privacy
 
-- Only selected documents are opened. Playback and local artwork work offline. Online searches send the typed terms to the selected provider. Audio files are never uploaded.
+- Only selected documents are opened. Playback and local artwork work offline. Submitting a search sends the displayed terms to the selected provider. Search wider web sends them to Google Images in the browser. Library filtering stays on the phone. Audio files are never uploaded.
 - Searches can include incomplete listings. The preview links to the image source so you can check the terms of use.
-- Editing briefly pauses playback. The app makes a private backup, stages the edit, and verifies the saved file against the staged copy. If interrupted, use **Restore original** before editing again. Keep independent backups of important tracks. Uninstalling or clearing app data deletes any pending recovery copy.
+- Editing briefly pauses playback. The app makes a private backup, stages the edit, and verifies the saved file against the staged copy. If interrupted, use **Restore original** before editing again. If needed, tap **Reconnect** there to reselect the original writable location. Keep independent backups of important tracks. Uninstalling or clearing app data deletes any pending recovery copy.
 - Use untagged MP3s or standard ID3v2.3 and v2.4 files. Unsupported tag flags, malformed frames, and tags over 16 MiB are rejected. The writer preserves other frames and the original audio stream. Selected images are limited to 16 MiB and scaled down to at most 1200 pixels on the longest side. Some other players may cache older artwork.
 
 ## Build and test
@@ -40,9 +49,14 @@ Use JDK 17 and the Android SDK with platform 35. Open the project in Android Stu
 ```sh
 ./gradlew :app:assembleDebug
 ./tests/check.sh
+./tests/regression.sh
 ```
 
 The debug APK goes to `app/build/outputs/apk/debug/`. The standalone metadata and wave tests require a JDK, FFmpeg and ffprobe. They check audio-band separation, timing, waveform bounds and pause behavior with synthetic signals. The metadata tests use generated silence and solid-color images and compare the audio stream, front and back covers, and metadata before and after edits.
+
+The offline regression script uses the Kotlin compiler, AndroidX Activity, coroutines and JSON jars from the Gradle cache after resolving the app and Android lint tools. It requires JDK 17, SDK 35, unzip and FFmpeg. It exercises the actual AndroidX picker contract with test doubles, recursive scanning, persistence round trips, filtering and queue order, provider responses, rate limits and interrupted edits. It never opens the phone library.
+
+On Android 10 and a recent Android version, also check Files grants after reboot, USB or SD disconnection, rotation and cancellation during playback, Next and Previous in each view, live artwork searches and a save to a disposable writable MP3. Check the read-only explanation with a provider that denies writes.
 
 ## Local release on Linux x86-64
 
