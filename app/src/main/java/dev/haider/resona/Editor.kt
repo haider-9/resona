@@ -99,23 +99,30 @@ fun Editor(model: PlayerModel) {
                         Icon(Icons.Rounded.PhotoLibrary, null)
                         Text("Choose from device", Modifier.padding(start = 12.dp))
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 10.dp)) {
-                        listOf(true to "Albums", false to "Web images").forEach { (album, label) ->
-                            FilterChip(selected = model.albums == album, onClick = {
-                                if (model.albums != album) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 10.dp)) {
+                        listOf("Albums", "Web images", "Wikipedia").forEachIndexed { index, label ->
+                            val album = index == 0
+                            val article = index == 2
+                            FilterChip(selected = model.albums == album && model.articles == article, onClick = {
+                                if (model.albums != album || model.articles != article) {
                                     model.resetResults()
                                     model.albums = album
+                                    model.articles = article
                                 }
                             }, label = { Text(label) }, shape = controlShape)
                         }
                     }
-                    Text(if (model.albums) "MusicBrainz and Cover Art Archive" else "Web images · Wikimedia Commons",
+                    Text(when {
+                        model.albums -> "MusicBrainz and Cover Art Archive"
+                        model.articles -> "Free images from English Wikipedia articles"
+                        else -> "Web images · Wikimedia Commons"
+                    },
                         style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
                     OutlinedTextField(value = model.query, onValueChange = {
                         model.resetResults()
                         model.query = it.take(180)
                     }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), singleLine = true,
-                        label = { Text(if (model.albums) "Album or artist" else "Search images") },
+                        label = { Text(if (model.albums) "Song, album or artist" else "Search images") },
                         trailingIcon = {
                             IconButton(enabled = model.query.isNotBlank() && !model.searching && !model.loading, onClick = find) {
                                 Icon(Icons.Rounded.Search, "Search")
@@ -131,6 +138,10 @@ fun Editor(model: PlayerModel) {
                                 .onFailure { model.error = "Unable to open the browser." }
                         }, enabled = model.query.isNotBlank()) { Text("Search wider web") }
                         TextButton(onClick = choose, enabled = !model.loading) { Text("Choose downloaded image") }
+                    }
+                    if (model.searching) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(model.searchStatus, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = model::resetResults) { Text("Cancel") }
                     }
                     if (model.searching || model.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     model.message?.let {

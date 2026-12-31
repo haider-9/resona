@@ -77,6 +77,7 @@ private fun Resona(model: PlayerModel, locked: Boolean) {
         onPauseOrDispose { }
     }
     ResonaTheme(model.appearance.toPrefs(), artwork = artworkTint) {
+        if (!locked && model.recovery == null && !model.busy && model.editing == null) UpdateDialog(model.updates)
         val notices = remember { SnackbarHostState() }
         LaunchedEffect(model.error) {
             model.error?.let {
@@ -137,7 +138,7 @@ private fun Library(model: PlayerModel, onTint: (Color?) -> Unit) {
                 if (!model.snapshot.ready) {
                     if (!model.snapshot.loadError) LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else if (active == null) {
-                    EmptyLibrary(add) { showAppearance = true }
+                    EmptyLibrary(add, { model.updates.visible = true }) { showAppearance = true }
                 } else pages.SaveableStateProvider("tabs") {
                     MusicLibrary(model, active, add, { showAppearance = true }) { showNowPlaying = true }
                 }
@@ -147,10 +148,11 @@ private fun Library(model: PlayerModel, onTint: (Color?) -> Unit) {
 }
 
 @Composable
-private fun EmptyLibrary(add: ImportActions, openAppearance: () -> Unit) {
+private fun EmptyLibrary(add: ImportActions, updates: () -> Unit, openAppearance: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Resona", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            Action(Icons.Rounded.SystemUpdate, "App updates", onClick = updates)
             Action(Icons.Rounded.Palette, "Appearance", onClick = openAppearance)
         }
         Column(
@@ -285,7 +287,6 @@ fun StaticAura(tint: Color?) {
 
 @Composable
 private fun NowPlayingScreen(model: PlayerModel, track: Track, onBack: () -> Unit, onTint: (Color?) -> Unit) {
-    val p = resonaPrefs
     var tint by remember(track.uri) { mutableStateOf<Color?>(null) }
     val base = tint ?: c.primary
     val bg = Brush.verticalGradient(listOf(lerp(c.background, base, .16f), c.background, lerp(c.surfaceContainer, base, .10f)))
@@ -301,16 +302,14 @@ private fun NowPlayingScreen(model: PlayerModel, track: Track, onBack: () -> Uni
         }
         Spacer(Modifier.height(8.dp))
 
-        Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-            OrganicAura(tint, model.playing && !model.busy, model.waves)
-            Box(Modifier.fillMaxSize().padding(18.dp), contentAlignment = Alignment.Center) {
-                val artShape = when (p.styleEnum) {
-                    ResonaStyle.COOKIE -> CookieShape(12, if (model.playing) 1f else .35f)
-                    ResonaStyle.ZZZ -> androidx.compose.foundation.shape.CutCornerShape(28.dp)
-                    ResonaStyle.EDITORIAL -> RoundedCornerShape(12.dp)
-                    ResonaStyle.MATERIAL -> RoundedCornerShape(32.dp)
-                }
-                Artwork(model, track, 320.dp, shape = artShape) { tint = it; onTint(it) }
+        BoxWithConstraints(
+            Modifier.align(Alignment.CenterHorizontally).widthIn(max = 368.dp).fillMaxWidth().aspectRatio(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            OrganicAura(tint, model.playing && !model.busy, model.waves, aroundArtwork = true)
+            Artwork(model, track, maxWidth - 48.dp, shape = RoundedCornerShape(28.dp)) {
+                tint = it
+                onTint(it)
             }
         }
 

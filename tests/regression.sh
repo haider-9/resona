@@ -13,7 +13,7 @@ unzip -p "$base"/androidx.activity/activity/1.10.1/*/*.aar classes.jar > "$tmp/a
 deps=$(printf '%s:' "$base"/org.jetbrains.kotlin/kotlin-stdlib/2.1.20/*/*.jar "$base"/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/1.10.1/*/*.jar "$base"/org.json/json/*/*/*.jar "$tmp/activity.jar")
 javac --release 17 -d "$tmp" "$src/CoverTag.java"
 java -cp "$compiler" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 17 \
-    -classpath "$tmp:$deps$android" -d "$tmp" "$src"/{LibraryIndex,LibraryView,MusicPicker,ArtworkApi,EditTransaction}.kt tests/Regression.kt
+    -classpath "$tmp:$deps$android" -d "$tmp" "$src"/{LibraryIndex,LibraryView,ReleaseFeed,MusicPicker,ArtworkApi,EditTransaction}.kt tests/Regression.kt
 javac --release 17 -cp "$tmp:$deps" -d "$tmp" tests/picker/android/*/*.java tests/picker/PickerCheck.java
 java -ea -cp "$tmp:$deps" PickerCheck
 ffmpeg -loglevel error -f lavfi -i anullsrc -t 1 -metadata title=Test -id3v2_version 4 "$tmp/input.mp3"

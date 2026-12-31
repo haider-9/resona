@@ -76,6 +76,7 @@ internal fun MusicLibrary(model: PlayerModel, active: Track, add: ImportActions,
                 Box {
                     Action(Icons.Rounded.MoreVert, "More options") { menu = true }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = panelShape) {
+                        DropdownMenuItem(text = { Text("App updates") }, onClick = { menu = false; model.updates.visible = true })
                         DropdownMenuItem(text = { Text("Manage tabs") }, onClick = { menu = false; manage = true })
                     }
                 }

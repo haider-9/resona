@@ -14,10 +14,12 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.channelFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
 class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
+    internal val updates by lazy { AppUpdates(app, viewModelScope) }
     val library = LibraryRepository.get(app)
     val store = library.store
     var snapshot by mutableStateOf(library.state.value)
@@ -64,6 +66,8 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     var source by mutableStateOf<ResultImage?>(null)
     var query by mutableStateOf("")
     var albums by mutableStateOf(true)
+    var articles by mutableStateOf(false)
+    var searchStatus by mutableStateOf("")
     var results by mutableStateOf<List<Tile>>(emptyList())
     var more by mutableStateOf<Map<String, String>>(emptyMap())
     var writable by mutableStateOf<Uri?>(null)
@@ -199,6 +203,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         editing = track
         query = track.suggestion().take(180)
         albums = true
+        articles = false
         checking = true
         accessJob = viewModelScope.launch {
             try { writable = library.writable(track) }
@@ -238,28 +243,46 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         val version = ++request
         val token = more
         val catalogue = albums
-        fun valid() = request == version && track == editing && phrase == query.trim() && catalogue == albums
+        val wiki = articles
+        val provider = if (wiki) "Wikipedia" else if (catalogue) "MusicBrainz" else "Wikimedia Commons"
+        searchStatus = "Searching $provider…"
+        fun valid() = request == version && track == editing && phrase == query.trim() && catalogue == albums && wiki == articles
         searching = true
         message = null
         retry = { search(append) }
         searchJob = viewModelScope.launch {
             try {
-                val page = CoverSearch.search(phrase, catalogue, token)
-                if (!valid()) return@launch
-                getApplication<Application>().traceCounts("art", "candidates=${page.images.size}")
-                val tiles = page.images.map { candidate -> async { CoverSearch.tile(candidate) } }
                 val loaded = mutableListOf<Tile>()
-                for (work in tiles) {
-                    val tile = work.await() ?: continue
-                    if (!valid()) return@launch
-                    loaded.add(tile)
-                    results = (results + tile).distinctBy { it.result.thumb }.takeLast(60)
+                suspend fun loadPage(recordings: Boolean): SearchPage {
+                    val page = CoverSearch.search(phrase, catalogue, token, wiki, recordings)
+                    ensureActive()
+                    getApplication<Application>().traceCounts("art", "candidates=${page.images.size}")
+                    var completed = 0
+                    // Deliver each finished thumbnail immediately, even when the first host stalls.
+                    channelFlow {
+                        page.images.forEach { candidate -> launch { send(CoverSearch.tile(candidate)) } }
+                    }.collect { tile ->
+                        if (!valid()) return@collect
+                        completed++
+                        searchStatus = "Checked $completed of ${page.images.size} images"
+                        if (tile != null) {
+                            loaded.add(tile)
+                            results = (results + tile).distinctBy { it.result.thumb }.takeLast(60)
+                        }
+                    }
+                    return page
+                }
+                val bySong = catalogue && track.album.isBlank() && phrase == track.suggestion().trim()
+                var page = loadPage(bySong)
+                if (valid() && catalogue && loaded.isEmpty()) {
+                    searchStatus = if (bySong) "Checking albums…" else "Checking song titles…"
+                    page = loadPage(!bySong)
                 }
                 if (!valid()) return@launch
                 more = page.next
                 val failed = loaded.filter { it.bitmap == null }
                 message = when {
-                    page.images.isEmpty() -> "No matches. Try another search or choose from device."
+                    page.images.isEmpty() -> "No matches on $provider. Try fewer words or switch sources."
                     loaded.isEmpty() -> "No album covers available. Try Web images or choose from device."
                     failed.size == loaded.size -> "All previews failed. ${failed.first().failure}"
                     failed.isNotEmpty() -> "${failed.size} previews failed. ${failed.first().failure}"
@@ -267,7 +290,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
                 }
                 getApplication<Application>().traceCounts("art", "decoded=${loaded.size - failed.size} failed=${failed.size}")
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (valid()) message = feedback(e) }
+            catch (e: Exception) { if (valid()) message = "$provider · ${feedback(e)}" }
             finally { if (valid()) searching = false }
         }
     }

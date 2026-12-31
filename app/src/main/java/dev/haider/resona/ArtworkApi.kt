@@ -13,9 +13,13 @@ import java.util.concurrent.ConcurrentHashMap
 
 data class ResultImage(val label: String, val thumb: String, val source: String,
                        val group: String? = null, val page: Long? = null, val credit: String = "",
-                       val rendition: String? = null)
+                       val rendition: String? = null, val release: Boolean = false, val article: Boolean = false)
 data class SearchPage(val images: List<ResultImage>, val next: Map<String, String> = emptyMap())
-class ProviderError(val feedback: String, val code: Int = 0) : IOException(feedback)
+open class ProviderError(val feedback: String, val code: Int = 0) : IOException(feedback)
+private class SearchRejected(code: String) : ProviderError(
+    "Search rejected ($code). Try another source or report this code."
+)
+
 private fun invalid(): Nothing = throw ProviderError("Invalid response from the artwork provider. Retry or switch sources.")
 
 fun feedback(e: Exception) = when (e) {
@@ -38,7 +42,7 @@ fun checkedUrl(value: String): URL {
     val host = uri.host?.lowercase() ?: invalid()
     if (uri.scheme != "https" || uri.rawUserInfo != null || uri.port !in listOf(-1, 443) ||
         !(archive(host) || host in setOf("musicbrainz.org", "coverartarchive.org",
-            "commons.wikimedia.org", "upload.wikimedia.org"))) invalid()
+            "commons.wikimedia.org", "upload.wikimedia.org", "en.wikipedia.org"))) invalid()
     return uri.toURL()
 }
 
@@ -110,9 +114,14 @@ class ArtworkApi(private val http: ArtworkHttp) {
     private suspend fun json(url: String): JSONObject {
         val root = JSONObject(String(http.get(url, 2 * 1024 * 1024), Charsets.UTF_8))
         if (root.has("error") || root.has("errors")) {
-            if (root.optJSONObject("error")?.optString("code") in setOf("ratelimited", "maxlag"))
-                throw ProviderError("Provider is busy. Wait before retrying.", 429)
-            throw ProviderError("The provider rejected this search. Try simpler terms or another source.")
+            val error = root.optJSONObject("error") ?: root.optJSONArray("errors")?.optJSONObject(0)
+            val code = error?.optString("code")?.takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,64}")) }
+                ?: "API error"
+            if (code in setOf("ratelimited", "maxlag", "readonly", "actionthrottledtext"))
+                throw ProviderError("Provider is busy ($code). Wait before retrying.", 429)
+            if (code in setOf("permissiondenied", "readapidenied", "blocked", "ipblocked", "badaccess"))
+                throw ProviderError("Provider denied access ($code). Try another source.")
+            throw SearchRejected(code)
         }
         return root
     }
@@ -122,8 +131,24 @@ class ArtworkApi(private val http: ArtworkHttp) {
         return uri.takeIf { runCatching { checkedUrl(it).host == "upload.wikimedia.org" }.getOrDefault(false) }
     }
     suspend fun images(query: String, continuation: Map<String, String> = emptyMap()): SearchPage {
-        val root = json(address(commons, fields + mapOf("generator" to "search", "gsrnamespace" to "6",
-            "gsrsearch" to query, "gsrlimit" to "12", "iiurlwidth" to "250") + continuation))
+        val root = try {
+            json(address(commons, fields + mapOf("generator" to "search", "gsrnamespace" to "6",
+                "gsrsearch" to query, "gsrlimit" to "12", "iiurlwidth" to "250") + continuation))
+        } catch (e: SearchRejected) {
+            // Split search and imageinfo so rejection of optional metadata cannot hide the files.
+            val base = mapOf("action" to "query", "format" to "json", "formatversion" to "2")
+            val list = json(address(commons, base + mapOf("list" to "search", "srnamespace" to "6",
+                "srsearch" to query, "srlimit" to "12", "sroffset" to (continuation["gsroffset"] ?: "0"))))
+            val hits = list.getJSONObject("query").getJSONArray("search")
+            val ids = (0 until hits.length()).mapNotNull { hits.optJSONObject(it)?.optLong("pageid") }
+                .filter { it > 0 }.distinct().take(12)
+            if (ids.isEmpty()) return SearchPage(emptyList())
+            val info = json(address(commons, base + mapOf("pageids" to ids.joinToString("|"),
+                "prop" to "imageinfo", "iiprop" to "url|mime", "iiurlwidth" to "250")))
+            val offset = list.optJSONObject("continue")?.optInt("sroffset", -1) ?: -1
+            if (offset > 0) info.put("continue", JSONObject().put("gsroffset", offset))
+            info
+        }
         val pages = root.optJSONObject("query")?.optJSONArray("pages")
             ?: if (root.has("batchcomplete") && !root.has("query")) return SearchPage(emptyList()) else invalid()
         val results = buildList {
@@ -152,19 +177,73 @@ class ArtworkApi(private val http: ArtworkHttp) {
             throw ProviderError("No usable Wikimedia thumbnails. Try another search.")
         return SearchPage(results, more)
     }
-    suspend fun albums(query: String): SearchPage {
+    private val wikipedia = "https://en.wikipedia.org/w/api.php"
+    private fun articleRequest(size: Int) = mapOf("action" to "query", "format" to "json",
+        "formatversion" to "2", "prop" to "pageimages", "piprop" to "thumbnail",
+        "pithumbsize" to size.toString(), "pilimit" to "12", "pilicense" to "free")
+
+    private fun articleImage(page: JSONObject): String? {
+        val url = page.optJSONObject("thumbnail")?.optString("source") ?: return null
+        return url.takeIf { runCatching { checkedUrl(it).host == "upload.wikimedia.org" }.getOrDefault(false) }
+    }
+
+    suspend fun articles(query: String): SearchPage {
+        val root = json(address(wikipedia, articleRequest(250) + mapOf("generator" to "search",
+            "gsrsearch" to query, "gsrlimit" to "12")))
+        val pages = root.optJSONObject("query")?.optJSONArray("pages")
+            ?: if (root.has("batchcomplete")) return SearchPage(emptyList()) else invalid()
+        val matches = (0 until pages.length()).mapNotNull { index ->
+            val page = pages.optJSONObject(index) ?: return@mapNotNull null
+            val id = page.optLong("pageid", -1).takeIf { it > 0 } ?: return@mapNotNull null
+            val thumb = articleImage(page) ?: return@mapNotNull null
+            ResultImage(page.optString("title"), thumb, "https://en.wikipedia.org/?curid=$id",
+                page = id, credit = "Wikipedia · See the article image for credits and license", article = true)
+        }
+        return SearchPage(matches.distinctBy { it.thumb })
+    }
+
+    private val mbid = Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+    suspend fun albums(query: String, recordings: Boolean = false): SearchPage {
+        val field = if (recordings) "recording" else "releasegroup"
+        val endpoint = if (recordings) "recording" else "release-group"
         val terms = query.trim().split(Regex("\\s+")).joinToString(" AND ") { word ->
             val escaped = word.map { if (it in "+-&|!(){}[]^\"~*?:\\/") "\\$it" else "$it" }.joinToString("")
-            "(releasegroup:\"$escaped\" OR artist:\"$escaped\")"
+            "($field:\"$escaped\" OR artist:\"$escaped\")"
         }
-        val root = json(address("https://musicbrainz.org/ws/2/release-group/",
-            mapOf("query" to terms, "fmt" to "json", "limit" to "12")))
+        suspend fun lookup(expression: String) = json(address("https://musicbrainz.org/ws/2/$endpoint/",
+            mapOf("query" to expression, "fmt" to "json", "limit" to "12")))
+        val root = try { lookup(terms) } catch (e: SearchRejected) {
+            val simple = query.replace(Regex("[^\\p{L}\\p{M}\\p{N} ]+"), " ").trim()
+            if (simple.isBlank()) throw e
+            lookup(simple.split(Regex("\\s+")).joinToString(" ") { "\"$it\"" })
+        }
+        if (recordings) {
+            val songs = root.getJSONArray("recordings")
+            val matches = linkedMapOf<String, ResultImage>()
+            for (i in 0 until songs.length()) {
+                val song = songs.optJSONObject(i) ?: continue
+                val releases = song.optJSONArray("releases") ?: continue
+                val artist = song.optJSONArray("artist-credit")?.optJSONObject(0)?.optString("name").orEmpty()
+                for (j in 0 until releases.length()) {
+                    val release = releases.optJSONObject(j) ?: continue
+                    val id = release.optString("id")
+                    if (!mbid.matches(id)) continue
+                    matches[id] = ResultImage(listOf(release.optString("title"), artist)
+                        .filter(String::isNotBlank).joinToString(" · "), "",
+                        "https://musicbrainz.org/release/$id", group = id, release = true,
+                        credit = "Cover Art Archive · MusicBrainz")
+                    if (matches.size == 12) break
+                }
+                if (matches.size == 12) break
+            }
+            return SearchPage(matches.values.toList())
+        }
         val groups = root.getJSONArray("release-groups")
         val results = buildList {
             for (i in 0 until groups.length()) {
                 val group = groups.optJSONObject(i) ?: continue
                 val id = group.optString("id")
-                if (!id.matches(Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"))) continue
+                if (!mbid.matches(id)) continue
                 val artist = group.optJSONArray("artist-credit")?.optJSONObject(0)?.optString("name").orEmpty()
                 val label = listOf(group.optString("title"), artist).filter(String::isNotBlank).joinToString(" · ")
                 add(ResultImage(label, "",
@@ -177,7 +256,8 @@ class ArtworkApi(private val http: ArtworkHttp) {
     // A MusicBrainz match is only a candidate. Resolve actual front art before offering it.
     suspend fun resolve(image: ResultImage): ResultImage? {
         val id = image.group ?: return image
-        val root = json("https://coverartarchive.org/release-group/$id")
+        val type = if (image.release) "release" else "release-group"
+        val root = json("https://coverartarchive.org/$type/$id")
         val images = root.getJSONArray("images")
         val front = (0 until images.length()).mapNotNull { images.optJSONObject(it) }
             .firstOrNull { it.optBoolean("front") } ?: return null
@@ -202,7 +282,13 @@ class ArtworkApi(private val http: ArtworkHttp) {
 
     suspend fun preview(image: ResultImage): String {
         image.rendition?.let { return it }
-        val root = json(address(commons, fields + mapOf("pageids" to image.page.toString(), "iiurlwidth" to "960")))
+        if (image.article) {
+            val root = json(address(wikipedia, articleRequest(960) + mapOf("pageids" to image.page.toString())))
+            val page = root.optJSONObject("query")?.optJSONArray("pages")?.optJSONObject(0)
+            return page?.let(::articleImage) ?: image.thumb
+        }
+        val root = json(address(commons, (fields - "iiextmetadatafilter") +
+            mapOf("pageids" to image.page.toString(), "iiprop" to "url|mime", "iiurlwidth" to "960")))
         val pages = root.getJSONObject("query").getJSONArray("pages")
         val page = (0 until pages.length()).mapNotNull { pages.optJSONObject(it) }
             .firstOrNull { it.optLong("pageid", -1) == image.page } ?: return image.thumb

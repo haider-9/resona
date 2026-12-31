@@ -166,6 +166,29 @@ private suspend fun providerChecks(tmp: File) {
     check(api.images("absent").images.isEmpty())
     body = """{"error":{"code":"badquery"}}"""
     check(runCatching { api.images("test") }.exceptionOrNull() is ProviderError)
+    var stage = 0
+    val fallback = ArtworkApi(ArtworkHttp({ url, _ ->
+        val params = params(url.toString())
+        val answer = when (++stage) {
+            1 -> """{"error":{"code":"badvalue"}}"""
+            2 -> {
+                check(params["list"] == "search" && params["srnamespace"] == "6")
+                """{"query":{"search":[{"pageid":7}]}}"""
+            }
+            else -> {
+                check(params["pageids"] == "7" && params["iiprop"] == "url|mime")
+                page
+            }
+        }
+        Reply(200, answer.toByteArray())
+    }))
+    check(fallback.images("mountain sunset").images.single().page == 7L && stage == 3)
+    var attempts = 0
+    val limited = ArtworkApi(ArtworkHttp({ _, _ ->
+        attempts++
+        Reply(200, """{"error":{"code":"ratelimited"}}""".toByteArray())
+    }))
+    check((runCatching { limited.images("test") }.exceptionOrNull() as ProviderError).code == 429 && attempts == 1)
     body = "{"
     check(runCatching { api.images("bad") }.exceptionOrNull() is org.json.JSONException)
     body = group
@@ -176,6 +199,28 @@ private suspend fun providerChecks(tmp: File) {
     body = """{"images":[{"front":true,"thumbnails":{"250":"http://coverartarchive.org/thumb.jpg","1200":"https://archive.org/preview.jpg"}}]}"""
     val verified = requireNotNull(api.resolve(album))
     check(api.preview(verified) == "https://archive.org/preview.jpg")
+    val recording = """{"recordings":[{"artist-credit":[{"name":"Test"}],"releases":[{"id":"$mbid","title":"Song collection"}]}]}"""
+    val albumArt = body
+    val lookup = ArtworkApi(ArtworkHttp({ url, _ ->
+        val data = when (url.host) {
+            "musicbrainz.org" -> {
+                check(url.path == "/ws/2/recording/" && params(url.toString()).getValue("query").contains("recording:"))
+                recording
+            }
+            else -> {
+                check(url.path == "/release/$mbid")
+                albumArt
+            }
+        }
+        Reply(200, data.toByteArray())
+    }))
+    val fromSong = lookup.albums("Over the Horizon Samsung", recordings = true).images.single()
+    check(fromSong.release && lookup.resolve(fromSong)?.thumb == verified.thumb)
+    body = """{"query":{"pages":[{"title":"Test","pageid":12,"thumbnail":{"source":"https://upload.wikimedia.org/example.jpg"}},{"pageid":13,"thumbnail":{"source":"https://other.test/bad.jpg"}}]}}"""
+    val article = api.articles("mountain sunset").images.single()
+    check(article.article && params(last)["pilicense"] == "free")
+    check(api.preview(article).endsWith("example.jpg") && params(last)["pithumbsize"] == "960")
+    println("Passed recording-to-release artwork resolution and Wikipedia thumbnails, preview and host restrictions")
     val link = verified.thumb
     check(link == "https://coverartarchive.org/thumb.jpg")
     val jpeg = File(tmp, "cover.jpg").readBytes()
@@ -222,7 +267,28 @@ private suspend fun providerChecks(tmp: File) {
     println("Passed Commons, albums, Unicode, escaping, continuation, preview URLs, redirects, pacing, cancellation, offline, 429, 404 and invalid JSON")
 }
 
+private suspend fun updates() {
+    val item = Release("0.1.10", 3)
+    val feed = JSONObject("""{"tag_name":"v0.1.10","assets":[
+        {"name":"${item.name}","size":3,"browser_download_url":"${item.url}"},
+        {"name":"${item.name}.sha256","browser_download_url":"${item.url}.sha256"}]}""")
+    check(latestRelease(feed, "0.1.9") == item)
+    check(latestRelease(feed, "0.1.10") == null && latestRelease(feed, "0.2.0") == null)
+    check(latestRelease(feed.put("prerelease", true), "0.1.9") == null)
+    feed.put("prerelease", false).getJSONArray("assets").getJSONObject(0).put("browser_download_url", "https://other.test/a.apk")
+    check(runCatching { latestRelease(feed, "0.1.9") }.isFailure)
+    check(trustedDownload(URI(item.url)))
+    check(!trustedDownload(URI("https://github.com.example.net/bad")))
+    check(!trustedDownload(URI("http://github.com/bad")))
+    val sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  ${item.name}"
+    suspend fun verify(text: String) = verifyCopy(text.byteInputStream(), ByteArrayOutputStream(), item, sum) {}
+    verify("abc")
+    for (bad in listOf("ab", "abd", "abcd")) check(runCatching { verify(bad) }.exceptionOrNull() is UpdateFailure)
+    println("Passed GitHub release selection, version ordering, host, checksum and size checks")
+}
+
 fun main(args: Array<String>) = runBlocking {
+    updates()
     libraryChecks()
     providerChecks(File(args.single()))
     edits(File(args.single()))

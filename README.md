@@ -6,12 +6,18 @@ A local MP3 player and cover editor for Android 10 and newer. Choose the artwork
 
 1. Tap **Add folder** on the empty screen or in the **+** menu. Leave **Include subfolders** on to scan the whole tree. Select a Music subfolder if Android restricts the storage root. For individual files, use **Choose MP3s** and long-press to select several in Files.
 2. Tracks appear in batches. Tap **View all N tracks** after importing to clear library search and open Tracks. Tap a song to queue the visible list in order. An import never starts playback or replaces the current queue.
-3. Tap the pencil next to a track or **Find cover online** in Now Playing. Choose **Albums** for MusicBrainz and Cover Art Archive, **Web images** for Wikimedia Commons, or **Choose from device** for a local image. Review or edit the suggested terms and submit using the magnifier, keyboard Search or **Find cover online**.
+3. Tap the pencil next to a track or **Find cover online** in Now Playing. Choose **Albums** for MusicBrainz and Cover Art Archive, **Web images** for Wikimedia Commons, **Wikipedia** for free images from English Wikipedia articles, or **Choose from device** for a local image. Albums checks both song and album titles when covers are missing. Review or edit the suggested terms and submit using the magnifier, keyboard Search or **Find cover online**.
 4. Tap a result to preview it and review its source. Back returns to the results. Only **Save to MP3** replaces the embedded front cover. If the provider allows only reading, reselect a writable local copy or folder through Files.
 5. For more sources, tap **Search wider web** under Web images. This opens a browser search. Download a picture you have permission to use, return to Resona and tap **Choose downloaded image**.
 6. Tap the mini player to reopen Now Playing. Tap the lock icon there to open the optional lock player. Leave that screen open when locking the phone. Android controls authentication and its own media card.
 
 Resona supports background playback, seeking, repeat, shuffle and favorites. The main player and optional lock player show album-tinted waves that react to the decoded audio. No microphone access is needed.
+
+## App updates
+
+Open **⋮ → App updates** in the library, or tap the update icon on the empty screen. **Check for updates** checks the latest stable release from haider-9/resona on GitHub. **Auto-update** is off by default. Turning it on checks immediately and then once per day when opening or returning to Resona. It downloads newer builds on unmetered connections. You can also download manually. There is no always-running update service.
+
+Tap **Install update** and approve the Android installation prompt. If Android asks, allow installs from Resona. Updates must use the same application ID and signing certificate, a higher version code, and a newer three-part version name. Upload both the signed APK and its matching SHA-256 file to a stable GitHub release using the existing publisher. A branch push or tag alone is insufficient. Older versions without the updater require one manual installation first.
 
 ## Library
 

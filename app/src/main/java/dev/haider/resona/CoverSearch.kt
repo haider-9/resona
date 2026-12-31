@@ -27,15 +27,20 @@ object CoverSearch {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 8000
             connection.readTimeout = 12000
-            connection.setRequestProperty("User-Agent", "Resona/0.1.4 (https://github.com/haider-9/resona)")
+            connection.setRequestProperty("User-Agent", "Resona/0.1.5 (https://github.com/haider-9/resona)")
             val status = connection.responseCode
             val data = if (status == 200) connection.inputStream.use { it.limitedBytes(limit) } else byteArrayOf()
             Reply(status, data, connection.getHeaderField("Location"), connection.getHeaderField("Retry-After"))
         } finally { stop.cancel() }
     }
 
-    suspend fun search(query: String, albums: Boolean, token: Map<String, String>) = withContext(Dispatchers.IO) {
-        if (albums) api.albums(query) else api.images(query, token)
+    suspend fun search(query: String, albums: Boolean, token: Map<String, String>,
+                       articles: Boolean, recordings: Boolean = false) = withContext(Dispatchers.IO) {
+        when {
+            articles -> api.articles(query)
+            albums -> api.albums(query, recordings)
+            else -> api.images(query, token)
+        }
     }
 
     suspend fun tile(result: ResultImage): Tile? = withContext(Dispatchers.IO) {
@@ -61,7 +66,7 @@ object CoverSearch {
             val url = api.preview(actual)
             try { api.image(url, 1200, ::decode) }
             catch (e: ProviderError) {
-                if (e.code != 404 || result.group == null) throw e
+                if (e.code != 404 || url == actual.thumb) throw e
                 api.image(actual.thumb, 1200, ::decode)
             }
         }

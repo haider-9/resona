@@ -72,7 +72,7 @@ private fun motionAllowed(): Boolean {
 }
 
 @Composable
-fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact: Boolean = false) {
+fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact: Boolean = false, aroundArtwork: Boolean = false) {
     val p = resonaPrefs
     val effective = settings.copy(
         fps = if (motionEnabled(p)) settings.fps else 0,
@@ -117,7 +117,7 @@ fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact:
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
         .graphicsLayer().drawWithCache {
-            val painter = WavePainter(size.width, size.height, (if (compact) .5.dp else 1.dp).toPx(), tint)
+            val painter = WavePainter(size.width, size.height, (if (compact) .5.dp else 1.dp).toPx(), tint, aroundArtwork)
             onDrawBehind {
                 // Observe frame state only during drawing. Text and controls stay cached.
                 if (frame.longValue != 0L && motion.amount() > 0f)
@@ -129,14 +129,18 @@ fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact:
 /** Sample the card's normals once per size. Reuse the same paths, paint and GPU
  * gradient for every frame. No bitmaps, blur passes or per-frame path allocations.
  */
-private class WavePainter(width: Float, height: Float, private val dp: Float, tint: Color?) {
+private class WavePainter(width: Float, height: Float, private val dp: Float, tint: Color?, private val aroundArtwork: Boolean) {
     private val count = 96
     private val x = FloatArray(count)
     private val y = FloatArray(count)
     private val nx = FloatArray(count)
     private val ny = FloatArray(count)
     private val points = FloatArray(count * 2)
-    private val card = RectF(26 * dp, 38 * dp, width - 26 * dp, height - 38 * dp)
+    private val card = if (aroundArtwork) RectF(24 * dp, 24 * dp, width - 24 * dp, height - 24 * dp)
+        else RectF(26 * dp, 38 * dp, width - 26 * dp, height - 38 * dp)
+    private val covered = Path().apply {
+        addRoundRect(card, 28 * dp, 28 * dp, Path.Direction.CW)
+    }
     private val path = Path()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val colors = listOf(0xFFAC8AFE, 0xFF72BDFF, 0xFFFFB1A3, 0xFFC07BED,
@@ -147,8 +151,7 @@ private class WavePainter(width: Float, height: Float, private val dp: Float, ti
 
     init {
         paint.shader = SweepGradient(width / 2, height / 2, colors, null)
-        path.addRoundRect(card, 28 * dp, 28 * dp, Path.Direction.CW)
-        val outline = PathMeasure(path, true)
+        val outline = PathMeasure(covered, true)
         val position = FloatArray(2)
         val tangent = FloatArray(2)
         for (i in 0 until count) {
@@ -164,13 +167,12 @@ private class WavePainter(width: Float, height: Float, private val dp: Float, ti
         val factor = motion.amount() * settings.reach
         val opacity = motion.amount() * (.83f + .17f * motion.pulse())
         val saved = canvas.save()
-        // Keep the invisible center of the opaque player out of the fill passes.
-        canvas.clipOutRect(card.left, card.top + 28 * dp, card.right, card.bottom - 28 * dp)
-        canvas.clipOutRect(card.left + 28 * dp, card.top, card.right - 28 * dp, card.bottom)
+        // Clip only the area guaranteed to be hidden by the rounded cover.
+        if (aroundArtwork) canvas.clipOutPath(covered)
         for (layer in 0..2) {
             for (i in 0 until count) {
                 val angle = i * (6.2831853f / count)
-                val margin = (21f + 12f * ny[i] * ny[i]) * dp
+                val margin = if (aroundArtwork) 19 * dp else (21f + 12f * ny[i] * ny[i]) * dp
                 val out = margin * factor * motion.reach(angle, layer)
                 points[2 * i] = x[i] + nx[i] * out
                 points[2 * i + 1] = y[i] + ny[i] * out
@@ -185,7 +187,7 @@ private class WavePainter(width: Float, height: Float, private val dp: Float, ti
             }
             path.close()
             paint.style = Paint.Style.FILL
-            paint.alpha = ((73 + layer * 20) * opacity).toInt()
+            paint.alpha = ((if (aroundArtwork) 52 + layer * 12 else 28 + layer * 6) * opacity).toInt()
             canvas.drawPath(path, paint)
             paint.style = Paint.Style.STROKE
             if (settings.glow > 0f) {
