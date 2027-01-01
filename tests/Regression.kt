@@ -22,6 +22,38 @@ private suspend fun LibraryIndex.batch(entries: List<Document>, root: String = "
 private fun LibraryIndex.restart() = LibraryIndex(records.values.map { Record.decode(it.key, JSONObject(it.encode())) })
 private fun LibraryIndex.live() = records.values.mapNotNull { it.visible { true } }
 
+private suspend fun mixedAudio(tmp: File) {
+    val types = mapOf("mp3" to "audio/mpeg", "m4a" to "audio/mp4", "aac" to "audio/aac",
+        "flac" to "audio/flac", "wav" to "audio/raw", "ogg" to "audio/vorbis",
+        "opus" to "audio/opus", "webm" to "audio/opus", "mka" to "audio/flac")
+    val jpg = File(tmp, "cover.jpg").readBytes()
+    val entries = types.keys.mapIndexed { index, ext ->
+        val file = File(tmp, "input.$ext")
+        check(file.length() > 0)
+        if (ext != "mp3") {
+            check(runCatching { CoverTag.replace(file, File(tmp, "bad-output.mp3"), jpg) }.isFailure)
+        }
+        doc(index).copy(name = file.name.uppercase(), mime = "application/octet-stream")
+    }
+    check(doc(50).copy(name = "no.ext", mime = "audio/opus").candidate())
+    check(!doc(51).copy(name = "stuff.jpg", mime = "image/jpeg").candidate())
+    check(!doc(52).copy(directory = true).candidate())
+    check(runCatching { audioStream(listOf("audio/aac", "video/avc")) }.exceptionOrNull() is UnsupportedAudio)
+    val files = entries + doc(53).copy(name = "video.mp4") + doc(54).copy(name = "note.txt")
+    val index = LibraryIndex(emptyList())
+    val stats = index.batch(files, "tree", read = { d ->
+        val type = types[d.name.substringAfterLast('.').lowercase()] ?: "video/avc"
+        meta(d).copy(audioMime = audioStream(listOf(type)))
+    })
+    check(stats.added == types.size && stats.unsupported == 2)
+    val tracks = index.restart().live()
+    check(tracks.map { it.audioMime } == types.values.toList())
+    check(tracks.filter { it.canEditCover }.single().title == "INPUT.MP3")
+    check(queueIndex(tracks[4].id, tracks.map { it.id }) == 4)
+    check(migrateLibrary("""[{"uri":"old","title":"existing"}]""") { it }.single().track.canEditCover)
+    println("Passed mixed-format imports, restart, queue order, video rejection and MP3-only editing")
+}
+
 private suspend fun libraryChecks() {
     val direct = LibraryIndex(emptyList())
     check(direct.batch((1..5).map { doc(it) }).added == 5)
@@ -303,6 +335,7 @@ private suspend fun updates() {
 
 fun main(args: Array<String>) = runBlocking {
     updates()
+    mixedAudio(File(args.single()))
     libraryChecks()
     providerChecks(File(args.single()))
     edits(File(args.single()))

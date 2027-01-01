@@ -8,7 +8,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.content.ContentUris
-import android.media.MediaExtractor
+import androidx.media3.exoplayer.MediaExtractorCompat
 import android.media.MediaFormat
 import android.util.LruCache
 import kotlinx.coroutines.sync.Semaphore
@@ -63,13 +63,25 @@ class CoverStore(private val context: Context) {
         }.orEmpty()
     }
 
-    private fun hasMp3(uri: Uri): Boolean {
-        val extractor = MediaExtractor()
-        return try {
-            extractor.setDataSource(context, uri, null)
-            (0 until extractor.trackCount).any {
-                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == "audio/mpeg"
+    // Use the same container readers as playback when Android has incomplete tags or
+    // reports a video container for audio-only MP4, WebM, 3GP or Matroska.
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun probeAudio(uri: Uri, mime: String): String {
+        val extractor = MediaExtractorCompat(context)
+        try {
+            extractor.setDataSource(uri, 0L)
+            val types = List(extractor.trackCount) {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty()
             }
+            val codec = audioStream(types)
+            // An MPEG stream inside another container is not an editable MP3 file.
+            return if (codec == "audio/mpeg" && mime.isNotBlank() && mime != "audio/mpeg")
+                "audio/x-contained-mpeg" else codec
+        } catch (e: SecurityException) { throw e }
+        catch (e: UnsupportedAudio) { throw e }
+        catch (_: IOException) {
+            if (mime.isNotEmpty() && mime != "audio/mpeg") throw UnsupportedAudio()
+            throw InvalidAudio()
         } finally { extractor.release() }
     }
 
@@ -88,21 +100,18 @@ class CoverStore(private val context: Context) {
             }.getOrDefault("")
             val mime = field(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
             val duration = field(MediaMetadataRetriever.METADATA_KEY_DURATION).toLongOrNull() ?: 0
-            if (mime != "audio/mpeg" || duration <= 0) {
-                val valid = try { hasMp3(uri) }
-                    catch (e: SecurityException) { throw e }
-                    catch (_: Exception) { false }
-                if (!valid) {
-                    if (mime.isNotEmpty() && mime != "audio/mpeg") throw UnsupportedAudio()
-                    throw InvalidAudio()
-                }
-            }
+            val audioMime = if (duration > 0 && field(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) != "yes" &&
+                mime in commonAudioTypes) mime else probeAudio(uri, mime)
             val title = field(MediaMetadataRetriever.METADATA_KEY_TITLE)
             return Track(doc.uri, title.ifBlank { fallback }, field(MediaMetadataRetriever.METADATA_KEY_ARTIST),
                 field(MediaMetadataRetriever.METADATA_KEY_ALBUM), field(MediaMetadataRetriever.METADATA_KEY_GENRE),
-                field(MediaMetadataRetriever.METADATA_KEY_COMPOSER), directory, taggedTitle = title.isNotEmpty())
+                field(MediaMetadataRetriever.METADATA_KEY_COMPOSER), directory, taggedTitle = title.isNotEmpty(), audioMime = audioMime)
         } finally { reader.release() }
     }
+
+    private val commonAudioTypes = setOf("audio/mpeg", "audio/mp4", "audio/aac", "audio/aac-adts",
+        "audio/flac", "audio/x-flac", "audio/ogg", "audio/opus", "audio/vorbis", "audio/wav",
+        "audio/x-wav", "audio/amr", "audio/amr-wb", "audio/3gpp", "audio/webm", "audio/x-matroska")
 
     private val coverWorkers = Semaphore(3)
     private val artwork = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {

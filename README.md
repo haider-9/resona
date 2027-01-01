@@ -1,10 +1,10 @@
 # Resona
 
-A local MP3 player and cover editor for Android 10 and newer. Choose the artwork yourself, preview it, then save it inside the song.
+A local audio player and MP3 cover editor for Android 10 and newer. Choose the artwork yourself, preview it, then save it inside the song.
 
 ## Use
 
-1. Tap **Add folder** on the empty screen or in the **+** menu. Leave **Include subfolders** on to scan the whole tree. Select a Music subfolder if Android restricts the storage root. For individual files, use **Choose MP3s** and long-press to select several in Files.
+1. Tap **Add folder** on the empty screen or in the **+** menu. Leave **Include subfolders** on to scan the whole tree. Select a Music subfolder if Android restricts the storage root. For individual files, use **Choose audio files** and long-press to select several in Files.
 2. Tracks appear in batches. Tap **View all N tracks** after importing to clear library search and open Tracks. Tap a song to queue the visible list in order. An import never starts playback or replaces the current queue.
 3. Tap the pencil next to a track or **Find cover online** in Now Playing. Choose **Openverse** (the default) for openly licensed photos and illustrations, **Albums** for MusicBrainz and Cover Art Archive, **Commons** for Wikimedia Commons, **Wikipedia** for free images from English Wikipedia articles, or **Choose from device** for a local image. Albums checks both song and album titles when covers are missing. Review or edit the suggested terms and submit using the magnifier, keyboard Search or **Find cover online**.
 4. Tap a result to preview it and review its source. Back returns to the results. Only **Save to MP3** replaces the embedded front cover. If the provider allows only reading, reselect a writable local copy or folder through Files.
@@ -19,15 +19,21 @@ Open **⋮ → App updates** in the library, or tap the update icon on the empty
 
 Tap **Install update** and approve the Android installation prompt. If Android asks, allow installs from Resona. Updates must use the same application ID and signing certificate, a higher version code, and a newer three-part version name. Upload both the signed APK and its matching SHA-256 file to a stable GitHub release using the existing publisher. A branch push or tag alone is insufficient. Older versions without the updater require one manual installation first.
 
+## Audio formats
+
+Use **Choose audio files** for individual tracks, or **Manage folders → Rescan** to find additional formats in existing folders. Resona accepts audio-only files such as MP3, M4A, M4B, AAC, FLAC, WAV, Ogg Vorbis, Opus, WebM, Matroska audio and AMR. Actual playback depends on the container, codec and device decoder. See [Media3 supported formats](https://developer.android.com/media/media3/exoplayer/supported-formats).
+
+Mix formats in the same playlists and queues. Existing embedded artwork can appear for any format Android can read. The pencil and **Save to MP3** remain exclusive to MP3 tracks.
+
 ## Library
 
 Swipe between Favorites, Playlists, Tracks, Albums, Artists, Folders, Genres and Composers. Open the three-dot menu and choose **Manage tabs** to hide or restore the last five categories. The magnifying glass searches the library. Online artwork search is separate and lives behind the pencil on each track.
 
-In Playlists, use **Create playlist** to name a playlist and select tracks. Inside a playlist, the pencil edits membership and the trash icon removes the playlist without deleting MP3s. Play all and shuffle use the current list. Files with missing metadata or a provider that conceals the folder appear in the associated Unknown group.
+In Playlists, use **Create playlist** to name a playlist and select tracks. Inside a playlist, the pencil edits membership and the trash icon removes the playlist without deleting audio files. Play all and shuffle use the current list. Files with missing metadata or a provider that conceals the folder appear in the associated Unknown group.
 
 ### Rescans and access
 
-Open **+ → Manage folders** to see source names, counts and scan status. Tap **Rescan** after adding, editing or moving songs. **Reconnect** asks for the same folder again if Android revokes permission. Reselect individual MP3s through **Choose MP3s**. A temporary grant can expire after restarting. A single folder grant is preferable for large collections.
+Open **+ → Manage folders** to see source names, counts and scan status. Tap **Rescan** after adding, editing or moving songs. **Reconnect** asks for the same folder again if Android revokes permission. Reselect individual audio files through **Choose audio files**. A temporary grant can expire after restarting. A single folder grant is preferable for large collections.
 
 **Cancel** keeps completed batches. After an interruption or a partial scan, reconnect storage and rescan. An unexpectedly empty scan keeps the cached tracks as a safeguard against disconnected storage. **Remove from library** unlinks a folder without deleting audio or playlist references. Tracks also imported directly or through another selected folder stay available.
 

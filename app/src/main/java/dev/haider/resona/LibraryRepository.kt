@@ -81,7 +81,7 @@ class LibraryRepository private constructor(private val app: Application) {
                     roots.values.any { it.status.startsWith("Interrupted") } -> "Scan interrupted. Retry from Manage folders."
                     roots.values.any { it.uri !in grants } -> "Folder access expired. Open Manage folders to reconnect."
                     index.records.values.any { r -> r.routes.any { it.available && it.root.isEmpty() && it.uri !in grants } } ->
-                        "Some file permissions may have expired. Choose those MP3s again."
+                        "Some file permissions may have expired. Choose those audio files again."
                     else -> null
                 }
                 publish(note)
@@ -270,7 +270,7 @@ class LibraryRepository private constructor(private val app: Application) {
     }
 
     suspend fun writable(track: Track): Uri? = withContext(Dispatchers.IO) { gate.withLock {
-        if (!state.value.ready) return@withLock null
+        if (!state.value.ready || !track.canEditCover) return@withLock null
         val record = index.records[access.key(track.location)] ?: return@withLock null
         record.routes.filter { it.available }.map { Uri.parse(it.uri) }.firstOrNull(access::canWrite)
     } }

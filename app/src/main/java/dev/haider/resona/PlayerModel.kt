@@ -144,7 +144,14 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         }
     }
     override fun onPlayerError(error: PlaybackException) {
-        this.error = "Playback failed. Check the file or reopen it from Files."
+        this.error = when (error.errorCode) {
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
+                "This device can’t play this audio format. Try another file."
+            else -> "Playback failed. Check the file or reopen it from Files."
+        }
     }
     override fun onCleared() {
         closed = true
@@ -198,6 +205,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     }
 
     fun startEdit(track: Track) {
+        if (!track.canEditCover) return
         closeEdit()
         editing = track
         query = track.suggestion().take(180)
@@ -321,7 +329,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         if (busy) return
         val target = (if (restore) recovery else writable) ?: return
         val image = preview
-        if (!restore && image == null) return
+        if (!restore && (image == null || editing?.canEditCover != true)) return
         val p = player
         if (p == null && !restore) return
         val id = p?.currentMediaItem?.mediaId

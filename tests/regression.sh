@@ -18,4 +18,9 @@ javac --release 17 -cp "$tmp:$deps" -d "$tmp" tests/picker/android/*/*.java test
 java -ea -cp "$tmp:$deps" PickerCheck
 ffmpeg -loglevel error -f lavfi -i anullsrc -t 1 -metadata title=Test -id3v2_version 4 "$tmp/input.mp3"
 ffmpeg -loglevel error -f lavfi -i color=c=blue:s=180x180 -frames:v 1 "$tmp/cover.jpg"
+for spec in m4a:aac aac:aac flac:flac wav:pcm_s16le ogg:libvorbis opus:libopus webm:libopus mka:flac; do
+    file="$tmp/input.${spec%:*}"
+    ffmpeg -loglevel error -f lavfi -i anullsrc -t 0.25 -c:a "${spec#*:}" "$file"
+    ffmpeg -loglevel error -i "$file" -map 0:a:0 -f null -
+done
 java -ea -cp "$tmp:$deps" dev.haider.resona.RegressionKt "$tmp"

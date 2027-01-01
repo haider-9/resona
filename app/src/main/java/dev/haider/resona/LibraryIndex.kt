@@ -12,8 +12,10 @@ import java.util.ArrayDeque
 data class Track(
     val id: String, val title: String, val artist: String = "", val album: String = "",
     val genre: String = "", val composer: String = "", val folder: String = "",
-    val location: String = id, val taggedTitle: Boolean = true, val revision: Long = 0
+    val location: String = id, val taggedTitle: Boolean = true, val revision: Long = 0,
+    val audioMime: String = "audio/mpeg"
 ) {
+    val canEditCover get() = audioMime == "audio/mpeg"
     fun suggestion() = listOf(album.ifBlank { if (taggedTitle) title else "" }, artist)
         .filter { it.isNotBlank() }.joinToString(" ")
 }
@@ -24,12 +26,26 @@ data class Document(val key: String, val uri: String, val name: String, val mime
                     val folder: String = "", val modified: Long = 0, val bytes: Long = -1,
                     val directory: Boolean = false, val documentId: String = "") {
     fun candidate(): Boolean {
-        val type = mime.lowercase()
-        return name.endsWith(".mp3", true) || type in setOf("audio/mpeg", "audio/mp3", "audio/x-mp3",
-            "audio/mpeg3", "audio/x-mpeg", "audio/x-mpeg-3") ||
-            ((type.isBlank() || type == "application/octet-stream" || type == "application/binary" ||
-                type == "audio/*") && ('.' !in name || name.endsWith(".bin", true)))
+        if (directory) return false
+        val type = mime.substringBefore(';').trim().lowercase()
+        val extension = name.substringAfterLast('.', "").lowercase()
+        return type.startsWith("audio/") || type == "application/ogg" || extension in audioExtensions ||
+            (type in genericTypes && (extension.isEmpty() || extension == "bin"))
     }
+}
+
+// A name or a provider MIME is a discovery hint only. Probe the actual streams before indexing.
+private val audioExtensions = setOf(
+    "mp3", "mp2", "mp1", "mpa", "m4a", "m4b", "m4p", "mp4", "aac", "adts", "alac", "flac",
+    "ogg", "oga", "opus", "wav", "wave", "rf64", "webm", "weba", "mka", "mkv", "amr", "awb",
+    "3gp", "3gpp", "3ga", "3g2", "ac3", "ec3", "eac3", "ac4", "dts", "dtshd", "mid", "midi",
+    "aif", "aiff", "aifc", "wma", "ape", "wv", "caf", "au", "m4s", "ts", "m2ts", "flv", "mov"
+)
+private val genericTypes = setOf("", "application/octet-stream", "application/binary", "binary/octet-stream", "*/*")
+
+internal fun audioStream(types: List<String>): String {
+    if (types.any { it.startsWith("video/") }) throw UnsupportedAudio()
+    return types.firstOrNull { it.startsWith("audio/") } ?: throw UnsupportedAudio()
 }
 
 data class Route(val root: String, val uri: String, val folder: String, val modified: Long,
@@ -47,7 +63,7 @@ data class Record(val key: String, val track: Track, val routes: List<Route>) {
         routes.forEach { paths.put(JSONArray(listOf(it.root, it.uri, it.folder, it.modified, it.bytes, it.available))) }
         return JSONObject().put("uri", track.id).put("title", track.title).put("artist", track.artist)
             .put("album", track.album).put("genre", track.genre).put("composer", track.composer)
-            .put("tagged", track.taggedTitle).put("revision", track.revision).put("routes", paths).toString()
+            .put("audioMime", track.audioMime).put("tagged", track.taggedTitle).put("revision", track.revision).put("routes", paths).toString()
     }
 
     companion object {
@@ -56,7 +72,9 @@ data class Record(val key: String, val track: Track, val routes: List<Route>) {
             require(id.isNotBlank())
             val track = Track(id, json.getString("title"), json.optString("artist"), json.optString("album"),
                 json.optString("genre"), json.optString("composer"), taggedTitle = json.optBoolean("tagged", false),
-                revision = json.optLong("revision"))
+                revision = json.optLong("revision"),
+                // All entries written before this field was introduced were MP3 imports.
+                audioMime = json.optString("audioMime", "audio/mpeg"))
             val paths = json.optJSONArray("routes")
             val links = if (paths == null) listOf(Route("", id, json.optString("folder"), 0, -1))
             else List(paths.length()) { i ->
@@ -94,7 +112,7 @@ data class ScanCounts(
     val total get() = accepted + duplicate + unsupported + failed
     fun summary() = "$added added · $updated updated · $unchanged unchanged · $duplicate duplicate · " +
         "$unsupported unsupported · $failed failed" +
-        (if (corrupt > 0) " ($corrupt invalid MP3)" else "") +
+        (if (corrupt > 0) " ($corrupt invalid audio)" else "") +
         (if (denied > 0) " · $denied access errors" else "") +
         (if (transient > 0) "\nAccess may expire. Reselect from Files to keep access." else "")
 }

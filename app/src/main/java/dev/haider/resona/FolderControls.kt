@@ -79,7 +79,7 @@ internal fun AddMenu(actions: ImportActions) {
         Action(Icons.Rounded.Add, "Add music") { expanded = true }
         DropdownMenu(expanded, { expanded = false }, shape = panelShape) {
             DropdownMenuItem({ Text("Add folder") }, { expanded = false; actions.folder() })
-            DropdownMenuItem({ Text("Choose MP3s") }, { expanded = false; actions.files() })
+            DropdownMenuItem({ Text("Choose audio files") }, { expanded = false; actions.files() })
             DropdownMenuItem({ Text("Manage folders") }, { expanded = false; actions.manage() })
         }
     }

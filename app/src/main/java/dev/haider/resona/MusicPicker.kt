@@ -10,7 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 data class Picked(val uris: List<Uri>, val flags: Int, val count: Int)
 class MusicPicker : ActivityResultContract<Unit, Picked>() {
     private val picker = ActivityResultContracts.OpenMultipleDocuments()
-    // Some file managers mark MP3s as generic binary data or return no MIME.
+    // Some file managers mark audio as generic binary data or return no MIME.
     override fun createIntent(context: Context, input: Unit) = picker.createIntent(context, arrayOf("*/*"))
     override fun parseResult(resultCode: Int, intent: Intent?): Picked {
         val uris = picker.parseResult(resultCode, intent)

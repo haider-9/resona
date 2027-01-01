@@ -180,7 +180,7 @@ private fun EmptyLibrary(add: ImportActions, updates: () -> Unit, openAppearance
             Button(onClick = add.files, shape = controlShape, contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)) {
                 Icon(Icons.Rounded.Add, null)
                 Spacer(Modifier.width(10.dp))
-                Text("Choose MP3s")
+                Text("Choose audio files")
             }
             OutlinedButton(onClick = add.folder, shape = controlShape) { Text("Add folder") }
             TextButton(onClick = add.manage) { Text("Manage folders") }
@@ -336,7 +336,7 @@ private fun NowPlayingScreen(model: PlayerModel, track: Track, onBack: () -> Uni
         TransportRow(model, track, large = true)
         Spacer(Modifier.height(18.dp))
 
-        TextButton(onClick = { model.startEdit(track) }) {
+        if (track.canEditCover) TextButton(onClick = { model.startEdit(track) }) {
             Icon(Icons.Rounded.Edit, null)
             Text("Find cover online", Modifier.padding(start = 8.dp))
         }

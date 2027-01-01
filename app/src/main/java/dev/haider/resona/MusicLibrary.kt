@@ -193,7 +193,7 @@ private fun LibraryPage(model: PlayerModel, tab: Section, query: String, open: (
     }
     if (deleting && current != null) {
         AlertDialog(onDismissRequest = { deleting = false }, title = { Text("Delete playlist?") },
-            text = { Text("Remove “$current” from playlists? The MP3 files will stay on your phone.") },
+            text = { Text("Remove “$current” from playlists? The audio files will stay on your phone.") },
             confirmButton = { TextButton(onClick = { model.putPlaylist(current, null, emptyList()); deleting = false; detail = null }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } })
     }
@@ -281,7 +281,7 @@ private fun LibraryPage(model: PlayerModel, tab: Section, query: String, open: (
                     IconButton(onClick = { model.favorite(track) }) {
                         Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Remove favorite" else "Add favorite", tint = if (liked) c.primary else c.onSurfaceVariant)
                     }
-                    Action(Icons.Rounded.Edit, "Change cover for ${track.title}") { model.startEdit(track) }
+                    if (track.canEditCover) Action(Icons.Rounded.Edit, "Change cover for ${track.title}") { model.startEdit(track) }
                 }
             }
         }
