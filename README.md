@@ -9,7 +9,7 @@ A local MP3 player and cover editor for Android 10 and newer. Choose the artwork
 3. Tap the pencil next to a track or **Find cover online** in Now Playing. Choose **Openverse** (the default) for openly licensed photos and illustrations, **Albums** for MusicBrainz and Cover Art Archive, **Commons** for Wikimedia Commons, **Wikipedia** for free images from English Wikipedia articles, or **Choose from device** for a local image. Albums checks both song and album titles when covers are missing. Review or edit the suggested terms and submit using the magnifier, keyboard Search or **Find cover online**.
 4. Tap a result to preview it and review its source. Back returns to the results. Only **Save to MP3** replaces the embedded front cover. If the provider allows only reading, reselect a writable local copy or folder through Files.
 5. Tap **Google Images** from any artwork tab to search in the browser. Long-press a picture you have permission to use, select **Copy image**, return to Resona and tap **Paste image**. If the browser only copies links, download the picture and tap **Choose downloaded image**. Review the preview before saving.
-6. Tap the mini player to reopen Now Playing. Tap the lock icon there to open the optional lock player. Leave that screen open when locking the phone. Android controls authentication and its own media card.
+6. Tap the mini player to reopen Now Playing. Tap the lock icon there to open the optional lock player. Leave that screen open when locking the phone. Tap the artwork or title in the compact card to expand the spinning record. Back or **Collapse player** returns to the card. Android controls authentication and its own media card.
 
 Resona supports background playback, seeking, repeat, shuffle and favorites. The main player and optional lock player show album-tinted waves that react to the decoded audio. No microphone access is needed.
 
@@ -37,7 +37,7 @@ The first launch upgrades the previous saved library to a local SQLite index in 
 
 Open Appearance in the library, then choose **Off**, **15**, **30** (default) or **60** FPS. Adjust sensitivity, glow, reach and speed and tap **Apply**. Settings are shared by both players. Off uses a static glow. Battery Saver and disabled system animations also use the static glow.
 
-Bass pulses expand the contours, midrange energy changes their movement and high frequencies add smaller ripples. The waves retract on pause. Analysis runs only for a visible, active player. Standard mono and stereo 16-bit PCM playback drives the effect. Other output formats use gentle motion. Android's own media notification keeps its system appearance.
+In Now Playing and the expanded lock player, the album label rotates inside a grooved vinyl disc. Rotation follows the wave speed and stops on pause, in Battery Saver, or when motion is disabled. Bass pulses expand the contours, midrange energy changes their movement and high frequencies add smaller ripples. The waves retract on pause. Analysis runs only for a visible, active player. Standard mono and stereo 16-bit PCM playback drives the effect. Other output formats use gentle motion. Android's own media notification keeps its system appearance.
 
 [View the original lock-screen concept](design/lock-player.png). The player draws three moving contours with a hardware-accelerated gradient and includes a Close button. The image is a design mockup.
 

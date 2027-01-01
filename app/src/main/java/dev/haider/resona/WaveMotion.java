@@ -24,6 +24,11 @@ public final class WaveMotion {
         if (!playing && exposure < .01f) exposure = 0;
     }
 
+    // One revolution every 16 seconds at normal speed. Never jump after a missed frame.
+    public static float advanceDisc(float degrees, float dt, float speed) {
+        return (degrees + 22.5f * Math.max(0, Math.min(dt, .1f)) * speed) % 360f;
+    }
+
     public float amount() { return exposure; }
     public float pulse() { return pulse; }
 

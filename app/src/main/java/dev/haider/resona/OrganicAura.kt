@@ -72,7 +72,8 @@ private fun motionAllowed(): Boolean {
 }
 
 @Composable
-fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact: Boolean = false, aroundArtwork: Boolean = false) {
+fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact: Boolean = false,
+                discAngle: MutableFloatState? = null, lockCard: Boolean = false) {
     val p = resonaPrefs
     val effective = settings.copy(
         fps = if (motionEnabled(p)) settings.fps else 0,
@@ -80,7 +81,8 @@ fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact:
         reach = settings.reach * (0.7f + 0.3f * motionScale(p)),
         glow = settings.glow * (0.8f + 0.2f * motionScale(p)),
     )
-    if (effective.fps == 0 || !motionAllowed()) {
+    val animate = effective.fps > 0 && motionAllowed()
+    if (!animate && compact) {
         StaticAura(tint)
         return
     }
@@ -88,8 +90,8 @@ fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact:
     val motion = remember { WaveMotion() }
     val frame = remember { mutableLongStateOf(0L) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(visible, playing, effective, lifecycle) {
-        if (!visible || (!playing && motion.amount() == 0f)) return@LaunchedEffect
+    LaunchedEffect(visible, playing, effective, lifecycle, animate, discAngle) {
+        if (!animate || !visible || (!playing && motion.amount() == 0f)) return@LaunchedEffect
         // Detach on pause even when the display stops delivering frame callbacks.
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val audio = OrganicAudio.INSTANCE
@@ -106,6 +108,9 @@ fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact:
                     next = if (next == 0L || now - next >= period) now + period else next + period
                     motion.update(if (playing) audio.read() else 0, playing, seconds,
                         effective.sensitivity, effective.speed)
+                    if (discAngle != null && playing) {
+                        discAngle.floatValue = WaveMotion.advanceDisc(discAngle.floatValue, seconds, effective.speed)
+                    }
                     frame.longValue = now
                     // Sleep through surplus display refreshes, especially on 120 Hz phones.
                     if (effective.fps < 60) delay(period / 1_000_000L - 12)
@@ -117,11 +122,12 @@ fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact:
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
         .graphicsLayer().drawWithCache {
-            val painter = WavePainter(size.width, size.height, (if (compact) .5.dp else 1.dp).toPx(), tint, aroundArtwork)
+            val painter = WavePainter(size.width, size.height, (if (compact) .5.dp else 1.dp).toPx(), tint, discAngle != null, lockCard)
             onDrawBehind {
                 // Observe frame state only during drawing. Text and controls stay cached.
-                if (frame.longValue != 0L && motion.amount() > 0f)
-                    painter.draw(drawContext.canvas.nativeCanvas, motion, effective)
+                val active = animate && frame.longValue != 0L && motion.amount() > 0f
+                if (active || !compact)
+                    painter.draw(drawContext.canvas.nativeCanvas, if (active) motion else null, effective)
             }
         })
 }
@@ -129,24 +135,33 @@ fun OrganicAura(tint: Color?, playing: Boolean, settings: WaveSettings, compact:
 /** Sample the card's normals once per size. Reuse the same paths, paint and GPU
  * gradient for every frame. No bitmaps, blur passes or per-frame path allocations.
  */
-private class WavePainter(width: Float, height: Float, private val dp: Float, tint: Color?, private val aroundArtwork: Boolean) {
+private class WavePainter(width: Float, height: Float, private val dp: Float, tint: Color?, private val disc: Boolean, private val lockCard: Boolean) {
     private val count = 96
     private val x = FloatArray(count)
     private val y = FloatArray(count)
     private val nx = FloatArray(count)
     private val ny = FloatArray(count)
     private val points = FloatArray(count * 2)
-    private val card = if (aroundArtwork) RectF(24 * dp, 24 * dp, width - 24 * dp, height - 24 * dp)
-        else RectF(26 * dp, 38 * dp, width - 26 * dp, height - 38 * dp)
+    private val card = when {
+        disc -> RectF(28 * dp, 28 * dp, width - 28 * dp, height - 28 * dp)
+        lockCard -> RectF(18 * dp, 18 * dp, width - 18 * dp, height - 18 * dp)
+        else -> RectF(26 * dp, 38 * dp, width - 26 * dp, height - 38 * dp)
+    }
     private val covered = Path().apply {
-        addRoundRect(card, 28 * dp, 28 * dp, Path.Direction.CW)
+        if (disc) addOval(card, Path.Direction.CW)
+        else {
+            val radius = if (lockCard) 22 * dp else 28 * dp
+            addRoundRect(card, radius, radius, Path.Direction.CW)
+        }
     }
     private val path = Path()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val colors = listOf(0xFFAC8AFE, 0xFF72BDFF, 0xFFFFB1A3, 0xFFC07BED,
-        0xFFFF9FA9, 0xFF84B7FF, 0xFFAC8AFE).map {
+    private val colors = (if (lockCard)
+        listOf(0xFFE6ABA9, 0xFFFFD3C3, 0xFFE9AEB5, 0xFFFAC1BE, 0xFFE6ABA9)
+    else listOf(0xFFAC8AFE, 0xFF72BDFF, 0xFFFFB1A3, 0xFFC07BED,
+        0xFFFF9FA9, 0xFF84B7FF, 0xFFAC8AFE)).map {
         val base = Color(it)
-        (if (tint == null) base else lerp(base, tint, .30f)).toArgb()
+        (if (tint == null) base else lerp(base, tint, if (lockCard) .18f else .30f)).toArgb()
     }.toIntArray()
 
     init {
@@ -163,17 +178,21 @@ private class WavePainter(width: Float, height: Float, private val dp: Float, ti
         }
     }
 
-    fun draw(canvas: Canvas, motion: WaveMotion, settings: WaveSettings) {
-        val factor = motion.amount() * settings.reach
-        val opacity = motion.amount() * (.83f + .17f * motion.pulse())
+    fun draw(canvas: Canvas, motion: WaveMotion?, settings: WaveSettings) {
+        val factor = (motion?.amount() ?: 0f) * settings.reach
+        val opacity = if (motion == null) 0f else motion.amount() * (.83f + .17f * motion.pulse())
         val saved = canvas.save()
         // Clip only the area guaranteed to be hidden by the rounded cover.
-        if (aroundArtwork) canvas.clipOutPath(covered)
+        if (disc || lockCard) canvas.clipOutPath(covered)
         for (layer in 0..2) {
             for (i in 0 until count) {
                 val angle = i * (6.2831853f / count)
-                val margin = if (aroundArtwork) 19 * dp else (21f + 12f * ny[i] * ny[i]) * dp
-                val out = margin * factor * motion.reach(angle, layer)
+                val wave = factor * (motion?.reach(angle, layer) ?: 0f)
+                val out = dp * when {
+                    lockCard -> 6f + layer + 7f * wave
+                    disc -> 2f + layer + 19f * wave
+                    else -> (21f + 12f * ny[i] * ny[i]) * wave
+                }
                 points[2 * i] = x[i] + nx[i] * out
                 points[2 * i + 1] = y[i] + ny[i] * out
             }
@@ -187,16 +206,20 @@ private class WavePainter(width: Float, height: Float, private val dp: Float, ti
             }
             path.close()
             paint.style = Paint.Style.FILL
-            paint.alpha = ((if (aroundArtwork) 52 + layer * 12 else 28 + layer * 6) * opacity).toInt()
+            paint.alpha = when {
+                lockCard -> 112 + layer * 16
+                disc -> (26 + (46 + layer * 12) * opacity).toInt()
+                else -> ((28 + layer * 6) * opacity).toInt()
+            }
             canvas.drawPath(path, paint)
             paint.style = Paint.Style.STROKE
             if (settings.glow > 0f) {
-                paint.strokeWidth = 8 * dp
-                paint.alpha = (28 * opacity * settings.glow).toInt()
+                paint.strokeWidth = (if (lockCard) 14 else 8) * dp
+                paint.alpha = ((if (lockCard) 16 + 12 * opacity else 28 * opacity) * settings.glow).toInt()
                 canvas.drawPath(path, paint)
             }
             paint.strokeWidth = 1.2f * dp
-            paint.alpha = ((60 + 135 * settings.glow) * opacity).toInt()
+            paint.alpha = if (lockCard) 46 else ((60 + 135 * settings.glow) * opacity).toInt()
             canvas.drawPath(path, paint)
         }
         canvas.restoreToCount(saved)

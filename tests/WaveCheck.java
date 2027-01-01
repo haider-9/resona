@@ -58,6 +58,12 @@ class WaveCheck {
             WaveMotion motion = new WaveMotion();
             float dt = 1f / fps;
             for (int i = 0; i < fps; i++) motion.update(0, true, dt, 1, 1);
+            float degrees = 0;
+            for (int i = 0; i < fps * 8; i++) degrees = WaveMotion.advanceDisc(degrees, dt, 1);
+            check(Math.abs(degrees - 180) < .1, "record rotation changed with frame rate");
+            check(WaveMotion.advanceDisc(359, .1f, 1) < 2, "record wrap");
+            check(WaveMotion.advanceDisc(0, 30, 1) <= 2.25f, "record jumped after suspension");
+            check(WaveMotion.advanceDisc(90, 0, 1) == 90, "record pause");
             check(motion.amount() > .98 && motion.pulse() == 0, "idle motion");
             float idle = motion.reach(0, 0);
             for (int i = 0; i < fps / 4; i++) motion.update(255, true, dt, 1, 1);
