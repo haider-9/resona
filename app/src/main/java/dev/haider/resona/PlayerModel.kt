@@ -65,8 +65,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     var preview by mutableStateOf<Bitmap?>(null)
     var source by mutableStateOf<ResultImage?>(null)
     var query by mutableStateOf("")
-    var albums by mutableStateOf(true)
-    var articles by mutableStateOf(false)
+    var artworkSource by mutableStateOf(ArtworkSource.OPENVERSE)
     var searchStatus by mutableStateOf("")
     var results by mutableStateOf<List<Tile>>(emptyList())
     var more by mutableStateOf<Map<String, String>>(emptyMap())
@@ -202,8 +201,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         closeEdit()
         editing = track
         query = track.suggestion().take(180)
-        albums = true
-        articles = false
+        artworkSource = ArtworkSource.OPENVERSE
         checking = true
         accessJob = viewModelScope.launch {
             try { writable = library.writable(track) }
@@ -242,11 +240,11 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         if (!append) resetResults()
         val version = ++request
         val token = more
-        val catalogue = albums
-        val wiki = articles
-        val provider = if (wiki) "Wikipedia" else if (catalogue) "MusicBrainz" else "Wikimedia Commons"
+        val selected = artworkSource
+        val catalogue = selected == ArtworkSource.ALBUMS
+        val provider = if (catalogue) "MusicBrainz" else selected.label
         searchStatus = "Searching $provider…"
-        fun valid() = request == version && track == editing && phrase == query.trim() && catalogue == albums && wiki == articles
+        fun valid() = request == version && track == editing && phrase == query.trim() && selected == artworkSource
         searching = true
         message = null
         retry = { search(append) }
@@ -254,7 +252,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
             try {
                 val loaded = mutableListOf<Tile>()
                 suspend fun loadPage(recordings: Boolean): SearchPage {
-                    val page = CoverSearch.search(phrase, catalogue, token, wiki, recordings)
+                    val page = CoverSearch.search(phrase, selected, token, recordings)
                     ensureActive()
                     getApplication<Application>().traceCounts("art", "candidates=${page.images.size}")
                     var completed = 0
@@ -283,8 +281,8 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
                 val failed = loaded.filter { it.bitmap == null }
                 message = when {
                     page.images.isEmpty() -> "No matches on $provider. Try fewer words or switch sources."
-                    loaded.isEmpty() -> "No album covers available. Try Web images or choose from device."
-                    failed.size == loaded.size -> "All previews failed. ${failed.first().failure}"
+                    loaded.isEmpty() -> "No album covers available. Try Openverse or Google Images."
+                    failed.size == loaded.size -> "All $provider previews failed. ${failed.first().failure}"
                     failed.isNotEmpty() -> "${failed.size} previews failed. ${failed.first().failure}"
                     else -> null
                 }

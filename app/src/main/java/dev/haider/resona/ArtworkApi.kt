@@ -11,6 +11,13 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
 
+enum class ArtworkSource(val label: String, val description: String) {
+    OPENVERSE("Openverse", "Openverse · openly licensed images"),
+    ALBUMS("Albums", "MusicBrainz and Cover Art Archive"),
+    COMMONS("Commons", "Wikimedia Commons"),
+    WIKIPEDIA("Wikipedia", "Free images from English Wikipedia articles")
+}
+
 data class ResultImage(val label: String, val thumb: String, val source: String,
                        val group: String? = null, val page: Long? = null, val credit: String = "",
                        val rendition: String? = null, val release: Boolean = false, val article: Boolean = false)
@@ -34,7 +41,7 @@ fun address(base: String, parameters: Map<String, String>): String {
     fun encode(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     return base + parameters.entries.joinToString("&", "?") { encode(it.key) + "=" + encode(it.value) }
 }
-fun browserSearch(query: String) = address("https://www.google.com/search", mapOf("tbm" to "isch", "q" to query.trim()))
+fun browserSearch(query: String) = address("https://www.google.com/search", mapOf("udm" to "2", "q" to query.trim()))
 
 private fun archive(host: String) = host == "archive.org" || host.endsWith(".archive.org")
 fun checkedUrl(value: String): URL {
@@ -42,7 +49,7 @@ fun checkedUrl(value: String): URL {
     val host = uri.host?.lowercase() ?: invalid()
     if (uri.scheme != "https" || uri.rawUserInfo != null || uri.port !in listOf(-1, 443) ||
         !(archive(host) || host in setOf("musicbrainz.org", "coverartarchive.org",
-            "commons.wikimedia.org", "upload.wikimedia.org", "en.wikipedia.org"))) invalid()
+            "commons.wikimedia.org", "upload.wikimedia.org", "en.wikipedia.org", "api.openverse.org"))) invalid()
     return uri.toURL()
 }
 
@@ -95,6 +102,9 @@ class ArtworkHttp(private val transport: suspend (URL, Int) -> Reply,
             when (reply.status) {
                 200 -> return reply.bytes
                 301, 302, 303, 307, 308 -> current = checkedUrl(redirect(current, reply.location ?: invalid()))
+                400 -> throw ProviderError("Invalid search (HTTP 400). Try fewer terms or switch sources.", 400)
+                403 -> throw ProviderError("Access denied (HTTP 403). Try a different source or Google Images.", 403)
+                424 -> throw ProviderError("The original image host is unavailable.", 424)
                 404 -> throw ProviderError("Artwork unavailable. Try another image.", 404)
                 in 500..599 -> throw ProviderError("Artwork server error. Try again later.", reply.status)
                 else -> throw ProviderError("Provider rejected this request (${reply.status}). Try another source.", reply.status)
@@ -125,6 +135,33 @@ class ArtworkApi(private val http: ArtworkHttp) {
         }
         return root
     }
+    suspend fun openverse(query: String, continuation: Map<String, String> = emptyMap()): SearchPage {
+        val number = continuation["page"]?.toIntOrNull()?.coerceIn(1, 10) ?: 1
+        val root = json(address("https://api.openverse.org/v1/images/", mapOf(
+            "q" to query, "page_size" to "10", "page" to number.toString(), "mature" to "false")))
+        val entries = root.getJSONArray("results")
+        val images = buildList {
+            for (i in 0 until entries.length()) {
+                val item = entries.optJSONObject(i) ?: continue
+                if (item.optBoolean("mature")) continue
+                val id = item.optString("id")
+                if (!mbid.matches(id)) continue
+                // Keep both requests on the Openverse image proxy. Never fetch arbitrary original URLs.
+                val thumb = "https://api.openverse.org/v1/images/$id/thumb/"
+                fun field(key: String) = if (item.isNull(key)) "" else item.optString(key).trim().take(200)
+                val license = listOf(field("license").uppercase(), field("license_version"))
+                    .filter(String::isNotEmpty).joinToString(" ")
+                val credit = listOf(field("creator"), license, field("source"), "Openverse")
+                    .filter(String::isNotEmpty).joinToString(" · ")
+                add(ResultImage(field("title").ifBlank { "Openverse image" }, thumb,
+                    "https://openverse.org/image/$id", credit = credit, rendition = "$thumb?full_size=true"))
+            }
+        }.distinctBy { it.thumb }
+        val next = if (number < minOf(10, root.optInt("page_count", 1)))
+            mapOf("page" to (number + 1).toString()) else emptyMap()
+        return SearchPage(images, next)
+    }
+
     private fun thumbnail(info: JSONObject, preview: Boolean = false): String? {
         val uri = info.optString("thumburl")
         if (!info.optString("mime").startsWith("image/") || (!preview && uri == info.optString("url"))) return null

@@ -20,6 +20,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
+import android.content.ClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -36,6 +38,7 @@ fun Editor(model: PlayerModel) {
     }
     val focus = LocalFocusManager.current
     val browser = LocalUriHandler.current
+    val context = LocalContext.current
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val find = {
@@ -100,29 +103,22 @@ fun Editor(model: PlayerModel) {
                         Text("Choose from device", Modifier.padding(start = 12.dp))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 10.dp)) {
-                        listOf("Albums", "Web images", "Wikipedia").forEachIndexed { index, label ->
-                            val album = index == 0
-                            val article = index == 2
-                            FilterChip(selected = model.albums == album && model.articles == article, onClick = {
-                                if (model.albums != album || model.articles != article) {
+                        ArtworkSource.entries.forEach { provider ->
+                            FilterChip(selected = model.artworkSource == provider, onClick = {
+                                if (model.artworkSource != provider) {
                                     model.resetResults()
-                                    model.albums = album
-                                    model.articles = article
+                                    model.artworkSource = provider
                                 }
-                            }, label = { Text(label) }, shape = controlShape)
+                            }, label = { Text(provider.label) }, shape = controlShape)
                         }
                     }
-                    Text(when {
-                        model.albums -> "MusicBrainz and Cover Art Archive"
-                        model.articles -> "Free images from English Wikipedia articles"
-                        else -> "Web images · Wikimedia Commons"
-                    },
+                    Text(model.artworkSource.description,
                         style = MaterialTheme.typography.labelMedium, color = c.onSurfaceVariant)
                     OutlinedTextField(value = model.query, onValueChange = {
                         model.resetResults()
                         model.query = it.take(180)
                     }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), singleLine = true,
-                        label = { Text(if (model.albums) "Song, album or artist" else "Search images") },
+                        label = { Text(if (model.artworkSource == ArtworkSource.ALBUMS) "Song, album or artist" else "Search images") },
                         trailingIcon = {
                             IconButton(enabled = model.query.isNotBlank() && !model.searching && !model.loading, onClick = find) {
                                 Icon(Icons.Rounded.Search, "Search")
@@ -131,14 +127,23 @@ fun Editor(model: PlayerModel) {
                         keyboardActions = KeyboardActions(onSearch = { find() }))
                     Button(onClick = find, enabled = model.query.isNotBlank() && !model.searching && !model.loading,
                         modifier = Modifier.fillMaxWidth(), shape = controlShape) { Text("Find cover online") }
-                    if (!model.albums) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(onClick = {
                             focus.clearFocus()
                             runCatching { browser.openUri(browserSearch(model.query)) }
                                 .onFailure { model.error = "Unable to open the browser." }
-                        }, enabled = model.query.isNotBlank()) { Text("Search wider web") }
-                        TextButton(onClick = choose, enabled = !model.loading) { Text("Choose downloaded image") }
+                        }, enabled = model.query.isNotBlank()) { Text("Google Images ↗") }
+                        TextButton(enabled = !model.loading, onClick = {
+                            // Read only on this explicit tap. Never follow a clipboard URL or file path.
+                            val uri = runCatching {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                clipboard.primaryClip?.getItemAt(0)?.uri
+                            }.getOrNull()
+                            if (uri?.scheme == "content") model.choose(uri = uri)
+                            else model.error = "Use Copy image in your browser, or download it and tap Choose from device."
+                        }) { Text("Paste image") }
                     }
+                    TextButton(onClick = choose, enabled = !model.loading) { Text("Choose downloaded image") }
                     if (model.searching) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(model.searchStatus, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         TextButton(onClick = model::resetResults) { Text("Cancel") }

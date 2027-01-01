@@ -224,6 +224,20 @@ private suspend fun providerChecks(tmp: File) {
     val link = verified.thumb
     check(link == "https://coverartarchive.org/thumb.jpg")
     val jpeg = File(tmp, "cover.jpg").readBytes()
+    body = """{"page_count":2,"results":[
+        {"id":"$mbid","title":"Dawn","creator":"Artist","license":"by","license_version":"4.0","source":"flickr","url":"https://invalid.test/image"},
+        {"id":"01234567-89ab-cdef-0123-456789abcdef","mature":true},{"id":"../escape"}]}"""
+    val open = api.openverse("پہاڑ + 日")
+    check(URI(last).host == "api.openverse.org" && params(last)["q"] == "پہاڑ + 日")
+    val photo = open.images.single()
+    check(photo.credit.contains("Artist") && photo.credit.contains("BY 4.0"))
+    check(photo.thumb == "https://api.openverse.org/v1/images/$mbid/thumb/")
+    check(api.preview(photo) == photo.thumb + "?full_size=true")
+    api.openverse("پہاڑ + 日", open.next)
+    check(params(last)["page"] == "2")
+    check(params(browserSearch("C++ & music")) == mapOf("udm" to "2", "q" to "C++ & music"))
+    check(runCatching { redirect(URL(photo.thumb), "https://invalid.test/image") }.isFailure)
+    println("Passed Openverse search, attribution, paging, preview, redirects and Google Images query encoding")
     val binary = ArtworkApi(ArtworkHttp({ _, limit ->
         check(limit == 16 * 1024 * 1024)
         Reply(200, jpeg)

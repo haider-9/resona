@@ -27,19 +27,20 @@ object CoverSearch {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 8000
             connection.readTimeout = 12000
-            connection.setRequestProperty("User-Agent", "Resona/0.1.5 (https://github.com/haider-9/resona)")
+            connection.setRequestProperty("User-Agent", "Resona/0.1.6 (https://github.com/haider-9/resona)")
             val status = connection.responseCode
             val data = if (status == 200) connection.inputStream.use { it.limitedBytes(limit) } else byteArrayOf()
             Reply(status, data, connection.getHeaderField("Location"), connection.getHeaderField("Retry-After"))
         } finally { stop.cancel() }
     }
 
-    suspend fun search(query: String, albums: Boolean, token: Map<String, String>,
-                       articles: Boolean, recordings: Boolean = false) = withContext(Dispatchers.IO) {
-        when {
-            articles -> api.articles(query)
-            albums -> api.albums(query, recordings)
-            else -> api.images(query, token)
+    suspend fun search(query: String, source: ArtworkSource, token: Map<String, String>,
+                       recordings: Boolean = false) = withContext(Dispatchers.IO) {
+        when (source) {
+            ArtworkSource.OPENVERSE -> api.openverse(query, token)
+            ArtworkSource.ALBUMS -> api.albums(query, recordings)
+            ArtworkSource.COMMONS -> api.images(query, token)
+            ArtworkSource.WIKIPEDIA -> api.articles(query)
         }
     }
 
@@ -61,12 +62,13 @@ object CoverSearch {
     suspend fun preview(result: ResultImage) = withContext(Dispatchers.IO) {
         permits.withPermit {
             val actual = if (result.group != null && result.rendition == null)
-                api.resolve(result) ?: throw ProviderError("No cover for this album. Try Web images.")
+                api.resolve(result) ?: throw ProviderError("No cover for this album. Try Openverse.")
             else result
             val url = api.preview(actual)
             try { api.image(url, 1200, ::decode) }
             catch (e: ProviderError) {
-                if (e.code != 404 || url == actual.thumb) throw e
+                if (url == actual.thumb || e.code !in listOf(400, 404, 424)) throw e
+                cache.get(actual.thumb)?.let { return@withPermit it }
                 api.image(actual.thumb, 1200, ::decode)
             }
         }
