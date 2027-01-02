@@ -11,6 +11,8 @@ A local audio player and MP3 cover editor for Android 10 and newer. Choose the a
 5. Tap **Google Images** from any artwork tab to search in the browser. Long-press a picture you have permission to use, select **Copy image**, return to Resona and tap **Paste image**. If the browser only copies links, download the picture and tap **Choose downloaded image**. Review the preview before saving.
 6. Tap the mini player to reopen Now Playing. Tap the lock icon there to open the optional lock player. Leave that screen open when locking the phone. Tap the artwork or title in the compact card to expand the spinning record. Back or **Collapse player** returns to the card. Android controls authentication and its own media card.
 
+7. Swipe the spinning record left or tap the second dot to open lyrics. Timed lyrics follow playback. Tap a line to seek, scroll to browse, or tap **Follow song** to resume tracking. Swipe right to return to the record. Plain lyrics scroll manually.
+
 Resona supports background playback, seeking, repeat, shuffle and favorites. The main player and optional lock player show album-tinted waves that react to the decoded audio. No microphone access is needed.
 
 ## App updates
@@ -49,6 +51,7 @@ In Now Playing and the expanded lock player, the album label rotates inside a gr
 
 ## Files and privacy
 
+- While the lyrics page is open, Resona looks up each song on LRCLIB using the title, artist and, when available, album and duration. Missing tags can be entered manually. Results are cached in memory.
 - Only selected documents are opened. Playback and local artwork work offline. Submitting a search sends the displayed terms to the selected provider. The Google Images button sends them to Google in the browser. Resona reads the clipboard only on Paste image and accepts local content URIs, never pasted web addresses. Library filtering stays on the phone. Audio files are never uploaded.
 - Searches can include incomplete listings. The preview links to the image source so you can check the terms of use.
 - Editing briefly pauses playback. The app makes a private backup, stages the edit, and verifies the saved file against the staged copy. If interrupted, use **Restore original** before editing again. If needed, tap **Reconnect** there to reselect the original writable location. Keep independent backups of important tracks. Uninstalling or clearing app data deletes any pending recovery copy.

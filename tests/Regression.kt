@@ -333,7 +333,42 @@ private suspend fun updates() {
     println("Passed GitHub release selection, version ordering, host, checksum and size checks")
 }
 
+private suspend fun lyricsChecks() {
+    val timed = parseLrc("""
+        [ar:Testing]
+        [offset:+100]
+        [00:03.123][00:01.2]alpha
+        [00:02.45]beta
+        [00:02.45]gamma
+        [00:04]
+        [00:99]invalid
+    """.trimIndent())
+    check(timed.map { it.ms } == listOf(1100L, 2350L, 3023L, 3900L))
+    check(timed[1].words == "beta\ngamma" && timed.last().words.isEmpty())
+    check(listOf(0L, 1100L, 3022L, 9999L, 1200L).map(timed::currentVerse) == listOf(-1,0,1,3,0))
+    check(parseLrc("[offset:250]\n[00:00.1]start").single().ms == 0L)
+    check(decodeLyrics(JSONObject().put("instrumental", true))?.message == "Instrumental track")
+    val q = LyricsQuery("A & B", "Test", "Album", 120)
+    val plain = JSONObject().put("trackName", q.title).put("artistName", q.artist)
+        .put("duration", 121).put("plainLyrics", "one\ntwo").put("syncedLyrics", JSONObject.NULL)
+    check(decodeLyrics(plain)?.lines?.last() == Verse(-1, "two"))
+    val synced = JSONObject(plain.toString()).put("syncedLyrics", "[00:01]one")
+    val entries = org.json.JSONArray().put(plain).put(synced)
+    check(matchLyrics(q.copy(seconds = 180), entries) == null)
+    check(matchLyrics(q.copy(artist = "Other"), entries) == null)
+    val calls = mutableListOf<String>()
+    val result = LyricsSource.load(q) { path, params ->
+        calls.add(path)
+        check(params["track_name"] == q.title && params["artist_name"] == q.artist)
+        if (path == "get") null else entries.toString()
+    }
+    check(calls == listOf("get", "search") && result.lines.single() == Verse(1000, "one"))
+    check(LyricsSource.load(q) { _, _ -> error("Expected cache hit") } == result)
+    check(LyricsSource.load(q.copy(album = "")) { _, _ -> throw IOException() }.retry)
+}
+
 fun main(args: Array<String>) = runBlocking {
+    lyricsChecks()
     updates()
     mixedAudio(File(args.single()))
     libraryChecks()

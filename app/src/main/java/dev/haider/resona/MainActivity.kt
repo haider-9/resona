@@ -455,6 +455,11 @@ internal fun SeekBar(model: PlayerModel, track: Track, lock: Boolean = false, co
 
 @Composable
 private fun RecordPlayer(model: PlayerModel, track: Track, tint: Color?, onTint: (Color?) -> Unit) {
+    RecordPages(model, track) { active -> VinylRecord(model, track, tint, active, onTint) }
+}
+
+@Composable
+private fun VinylRecord(model: PlayerModel, track: Track, tint: Color?, active: Boolean, onTint: (Color?) -> Unit) {
     val angle = rememberSaveable(track.id) { mutableFloatStateOf(0f) }
     val sheen = remember {
         Brush.sweepGradient(listOf(Color.Transparent, Color(0x44D2D0E5), Color.Transparent,
@@ -463,7 +468,7 @@ private fun RecordPlayer(model: PlayerModel, track: Track, tint: Color?, onTint:
     BoxWithConstraints(Modifier.widthIn(max = 380.dp).fillMaxWidth().aspectRatio(1f),
         contentAlignment = Alignment.Center) {
         val diameter = maxWidth - 56.dp
-        OrganicAura(tint, model.playing && !model.busy, model.waves, discAngle = angle)
+        OrganicAura(tint, active && model.playing && !model.busy, model.waves, discAngle = angle)
         Box(Modifier.size(diameter).clip(CircleShape).background(Color(0xFF111014)),
             contentAlignment = Alignment.Center) {
             // The light stays fixed while the printed label turns beneath it.
