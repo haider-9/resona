@@ -65,7 +65,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
     var preview by mutableStateOf<Bitmap?>(null)
     var source by mutableStateOf<ResultImage?>(null)
     var query by mutableStateOf("")
-    var artworkSource by mutableStateOf(ArtworkSource.OPENVERSE)
+    var artworkSource by mutableStateOf(ArtworkSource.ITUNES)
     var searchStatus by mutableStateOf("")
     var results by mutableStateOf<List<Tile>>(emptyList())
     var more by mutableStateOf<Map<String, String>>(emptyMap())
@@ -209,7 +209,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         closeEdit()
         editing = track
         query = track.suggestion().take(180)
-        artworkSource = ArtworkSource.OPENVERSE
+        artworkSource = ArtworkSource.ITUNES
         checking = true
         accessJob = viewModelScope.launch {
             try { writable = library.writable(track) }
@@ -249,8 +249,7 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         val version = ++request
         val token = more
         val selected = artworkSource
-        val catalogue = selected == ArtworkSource.ALBUMS
-        val provider = if (catalogue) "MusicBrainz" else selected.label
+        val provider = selected.label
         searchStatus = "Searching $provider…"
         fun valid() = request == version && track == editing && phrase == query.trim() && selected == artworkSource
         searching = true
@@ -259,37 +258,28 @@ class PlayerModel(app: Application) : AndroidViewModel(app), Player.Listener {
         searchJob = viewModelScope.launch {
             try {
                 val loaded = mutableListOf<Tile>()
-                suspend fun loadPage(recordings: Boolean): SearchPage {
-                    val page = CoverSearch.search(phrase, selected, token, recordings)
-                    ensureActive()
-                    getApplication<Application>().traceCounts("art", "candidates=${page.images.size}")
-                    var completed = 0
-                    // Deliver each finished thumbnail immediately, even when the first host stalls.
-                    channelFlow {
-                        page.images.forEach { candidate -> launch { send(CoverSearch.tile(candidate)) } }
-                    }.collect { tile ->
-                        if (!valid()) return@collect
-                        completed++
-                        searchStatus = "Checked $completed of ${page.images.size} images"
-                        if (tile != null) {
-                            loaded.add(tile)
-                            results = (results + tile).distinctBy { it.result.thumb }.takeLast(60)
-                        }
+                val page = CoverSearch.search(phrase, selected, token)
+                ensureActive()
+                getApplication<Application>().traceCounts("art", "candidates=${page.images.size}")
+                var completed = 0
+                // Deliver each finished thumbnail immediately, even when the first host stalls.
+                channelFlow {
+                    page.images.forEach { candidate -> launch { send(CoverSearch.tile(candidate)) } }
+                }.collect { tile ->
+                    if (!valid()) return@collect
+                    completed++
+                    searchStatus = "Checked $completed of ${page.images.size} images"
+                    if (tile != null) {
+                        loaded.add(tile)
+                        results = (results + tile).distinctBy { it.result.thumb }.takeLast(60)
                     }
-                    return page
-                }
-                val bySong = catalogue && track.album.isBlank() && phrase == track.suggestion().trim()
-                var page = loadPage(bySong)
-                if (valid() && catalogue && loaded.isEmpty()) {
-                    searchStatus = if (bySong) "Checking albums…" else "Checking song titles…"
-                    page = loadPage(!bySong)
                 }
                 if (!valid()) return@launch
                 more = page.next
                 val failed = loaded.filter { it.bitmap == null }
                 message = when {
                     page.images.isEmpty() -> "No matches on $provider. Try fewer words or switch sources."
-                    loaded.isEmpty() -> "No album covers available. Try Openverse or Google Images."
+                    loaded.isEmpty() -> "No album covers found. Try different words or switch sources."
                     failed.size == loaded.size -> "All $provider previews failed. ${failed.first().failure}"
                     failed.isNotEmpty() -> "${failed.size} previews failed. ${failed.first().failure}"
                     else -> null

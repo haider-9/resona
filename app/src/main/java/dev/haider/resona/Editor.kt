@@ -118,7 +118,7 @@ fun Editor(model: PlayerModel) {
                         model.resetResults()
                         model.query = it.take(180)
                     }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), singleLine = true,
-                        label = { Text(if (model.artworkSource == ArtworkSource.ALBUMS) "Song, album or artist" else "Search images") },
+                        label = { Text("Song, artist or album") },
                         trailingIcon = {
                             IconButton(enabled = model.query.isNotBlank() && !model.searching && !model.loading, onClick = find) {
                                 Icon(Icons.Rounded.Search, "Search")

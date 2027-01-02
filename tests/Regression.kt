@@ -172,104 +172,72 @@ private fun edits(tmp: File) {
 }
 
 private suspend fun providerChecks(tmp: File) {
-    val page = """{"continue":{"continue":"-||","gsroffset":12},"query":{"pages":[{},{"pageid":7,"title":"File:Mountain.jpg","imageinfo":[{"mime":"image/jpeg","url":"https://upload.wikimedia.org/original.jpg","thumburl":"https://upload.wikimedia.org/returned.jpg","descriptionurl":"https://commons.wikimedia.org/wiki/File:Mountain.jpg","extmetadata":{"Artist":{"value":"<b>Photo</b>"},"LicenseShortName":{"value":"CC0"}}}]}]}}"""
-    val mbid = "01234567-89ab-cdef-0123-456789abcdef"
-    val group = """{"release-groups":[{"id":"$mbid","title":"Record","artist-credit":[{"name":"Artist"}]},{}]}"""
+    val link = "https://is1-ssl.mzstatic.com/image/thumb/Test/100x100bb.jpg"
+    val source = "https://music.apple.com/album/1?i=2"
+    val song = """{"trackName":"Sunset","artistName":"Test","collectionName":"Hills",
+        "artworkUrl100":"$link","trackViewUrl":"$source"}"""
+    var body = """{"resultCount":2,"results":[$song,{"artworkUrl100":"http://is1-ssl.mzstatic.com/bad"}]}"""
     var last = ""
-    var body = page
-    val api = ArtworkApi(ArtworkHttp({ url, _ -> last = url.toString(); Reply(200, body.toByteArray()) }))
+    val api = ArtworkApi(ArtworkHttp({ url, limit ->
+        check(limit == 2 * 1024 * 1024)
+        last = url.toString()
+        Reply(200, body.toByteArray())
+    }))
     fun params(url: String) = URI(url).rawQuery.split('&').associate {
         it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8")
     }
-    for (query in listOf("mountain sunset", "کیسا ہے", "山の夕日", "A+B / 50% & C: \"Live\"")) {
-        val result = api.images(query)
-        val image = result.images.single()
-        check(params(last)["gsrsearch"] == query && params(last)["gsrnamespace"] == "6")
-        check(params(browserSearch(query))["q"] == query && image.thumb.endsWith("returned.jpg"))
-        check(image.credit == "Photo · CC0")
-        check(result.next["gsroffset"] == "12")
-        api.images(query, result.next)
-        check(params(last)["gsroffset"] == "12")
-        body = page.replace("returned.jpg", "large.jpg")
-        check(api.preview(image).endsWith("large.jpg") && params(last)["iiurlwidth"] == "960")
-        body = page
-    }
-    body = """{"batchcomplete":true}"""
-    check(api.images("absent").images.isEmpty())
-    body = """{"error":{"code":"badquery"}}"""
-    check(runCatching { api.images("test") }.exceptionOrNull() is ProviderError)
-    var stage = 0
-    val fallback = ArtworkApi(ArtworkHttp({ url, _ ->
-        val params = params(url.toString())
-        val answer = when (++stage) {
-            1 -> """{"error":{"code":"badvalue"}}"""
-            2 -> {
-                check(params["list"] == "search" && params["srnamespace"] == "6")
-                """{"query":{"search":[{"pageid":7}]}}"""
-            }
-            else -> {
-                check(params["pageids"] == "7" && params["iiprop"] == "url|mime")
-                page
-            }
-        }
-        Reply(200, answer.toByteArray())
-    }))
-    check(fallback.images("mountain sunset").images.single().page == 7L && stage == 3)
-    var attempts = 0
-    val limited = ArtworkApi(ArtworkHttp({ _, _ ->
-        attempts++
-        Reply(200, """{"error":{"code":"ratelimited"}}""".toByteArray())
-    }))
-    check((runCatching { limited.images("test") }.exceptionOrNull() as ProviderError).code == 429 && attempts == 1)
+    val query = "山の夕日"
+    val apple = api.itunes(query)
+    check(URI(last).host == "itunes.apple.com" && URI(last).path == "/search")
+    check(params(last) == mapOf("term" to query, "country" to "US", "entity" to "song", "limit" to "15"))
+    val image = apple.images.single()
+    check(apple.next.isEmpty() && image.thumb.endsWith("600x600bb.jpg"))
+    check(image.rendition?.endsWith("1200x1200bb.jpg") == true && api.preview(image) == image.rendition)
+    check(image.source == source && image.label == "Sunset · Test · Hills" && image.credit == "iTunes · Test")
+    check(api.preview(image.copy(rendition = null)) == image.thumb)
+    body = """{"results":[$song,$song]}"""
+    check(api.itunes(query).images == apple.images)
+
+    val medium = "https://cdn-images.dzcdn.net/images/cover/abc/250x250.jpg"
+    val xl = "https://cdn-images.dzcdn.net/images/cover/abc/1000x1000.jpg"
+    val record = """{"title":"Song","artist":{"name":"Test"},"album":{"id":123,"title":"Record",
+        "cover_medium":"$medium","cover_xl":"$xl"}}"""
+    body = """{"data":[$record,{"album":{"cover_medium":"","cover_xl":""}}]}"""
+    val phrase = "C++ & music"
+    val deezer = api.deezer(phrase)
+    check(URI(last).host == "api.deezer.com" && URI(last).path == "/search")
+    check(params(last) == mapOf("q" to phrase, "limit" to "15"))
+    val cover = deezer.images.single()
+    check(deezer.next.isEmpty() && cover.thumb == medium && cover.rendition == xl && api.preview(cover) == xl)
+    check(cover.source == "https://www.deezer.com/album/123" && cover.credit == "Deezer · Test")
+    check(cover.label == "Song · Test · Record")
+    body = """{"data":[$record,$record,{"album":{"id":124,"cover_xl":null,"cover_big":"$xl"}}]}"""
+    val fallback = api.deezer(phrase).images
+    check(fallback.size == 2 && fallback.last().thumb == xl && fallback.last().rendition == xl)
+    check(params(browserSearch(phrase)) == mapOf("udm" to "2", "q" to phrase))
+    body = """{"error":{"message":"Invalid request"}}"""
+    check(runCatching { api.deezer("bad") }.exceptionOrNull() is ProviderError)
     body = "{"
-    check(runCatching { api.images("bad") }.exceptionOrNull() is org.json.JSONException)
-    body = group
-    val album = api.albums("A+B: 音楽").images.single()
-    check(params(last).getValue("query").contains("A\\+B\\:"))
-    body = """{"images":[{"front":false}]}"""
-    check(api.resolve(album) == null)
-    body = """{"images":[{"front":true,"thumbnails":{"250":"http://coverartarchive.org/thumb.jpg","1200":"https://archive.org/preview.jpg"}}]}"""
-    val verified = requireNotNull(api.resolve(album))
-    check(api.preview(verified) == "https://archive.org/preview.jpg")
-    val recording = """{"recordings":[{"artist-credit":[{"name":"Test"}],"releases":[{"id":"$mbid","title":"Song collection"}]}]}"""
-    val albumArt = body
-    val lookup = ArtworkApi(ArtworkHttp({ url, _ ->
-        val data = when (url.host) {
-            "musicbrainz.org" -> {
-                check(url.path == "/ws/2/recording/" && params(url.toString()).getValue("query").contains("recording:"))
-                recording
-            }
-            else -> {
-                check(url.path == "/release/$mbid")
-                albumArt
-            }
-        }
-        Reply(200, data.toByteArray())
-    }))
-    val fromSong = lookup.albums("Over the Horizon Samsung", recordings = true).images.single()
-    check(fromSong.release && lookup.resolve(fromSong)?.thumb == verified.thumb)
-    body = """{"query":{"pages":[{"title":"Test","pageid":12,"thumbnail":{"source":"https://upload.wikimedia.org/example.jpg"}},{"pageid":13,"thumbnail":{"source":"https://other.test/bad.jpg"}}]}}"""
-    val article = api.articles("mountain sunset").images.single()
-    check(article.article && params(last)["pilicense"] == "free")
-    check(api.preview(article).endsWith("example.jpg") && params(last)["pithumbsize"] == "960")
-    println("Passed recording-to-release artwork resolution and Wikipedia thumbnails, preview and host restrictions")
-    val link = verified.thumb
-    check(link == "https://coverartarchive.org/thumb.jpg")
+    check(runCatching { api.itunes("bad") }.exceptionOrNull() is org.json.JSONException)
+    println("Passed iTunes and Deezer requests, Unicode, labels, deduplication, previews, fallback, browser encoding and JSON errors")
+
+    listOf("is1-ssl.mzstatic.com/a.jpg", "mzstatic.com/a.jpg", "cdn-images.dzcdn.net/a.jpg",
+        "itunes.apple.com/search", "api.deezer.com/search").forEach { checkedUrl("https://$it") }
+    // Host checks must also reject former domains regardless of case.
+    listOf("MUSICBRAINZ.ORG", "Api.Openverse.Org", "COMMONS.WIKIMEDIA.ORG", "UPLOAD.WIKIMEDIA.ORG",
+        "EN.WIKIPEDIA.ORG", "COVERARTARCHIVE.ORG", "archive.org", "sub.archive.org",
+        "mzstatic.com.evil.test", "evil@is1-ssl.mzstatic.com", "is1-ssl.mzstatic.com:8443").forEach {
+        check(runCatching { checkedUrl("https://$it/") }.isFailure)
+    }
+    check(runCatching { checkedUrl("http://is1-ssl.mzstatic.com/a.jpg") }.isFailure)
+    val next = "https://is3-ssl.mzstatic.com/a.jpg"
+    check(redirect(URL(link), next) == next && redirect(URL(medium), "1000x1000.jpg") == xl)
+    for ((from, target) in listOf(link to medium, medium to link, medium to "https://api.deezer.com/",
+        link to "http://is1-ssl.mzstatic.com/a.jpg", link to "https://evil@is3-ssl.mzstatic.com/",
+        link to "https://is3-ssl.mzstatic.com:8443/", medium to "file:///tmp/image")) {
+        check(runCatching { redirect(URL(from), target) }.isFailure)
+    }
     val jpeg = File(tmp, "cover.jpg").readBytes()
-    body = """{"page_count":2,"results":[
-        {"id":"$mbid","title":"Dawn","creator":"Artist","license":"by","license_version":"4.0","source":"flickr","url":"https://invalid.test/image"},
-        {"id":"01234567-89ab-cdef-0123-456789abcdef","mature":true},{"id":"../escape"}]}"""
-    val open = api.openverse("پہاڑ + 日")
-    check(URI(last).host == "api.openverse.org" && params(last)["q"] == "پہاڑ + 日")
-    val photo = open.images.single()
-    check(photo.credit.contains("Artist") && photo.credit.contains("BY 4.0"))
-    check(photo.thumb == "https://api.openverse.org/v1/images/$mbid/thumb/")
-    check(api.preview(photo) == photo.thumb + "?full_size=true")
-    api.openverse("پہاڑ + 日", open.next)
-    check(params(last)["page"] == "2")
-    check(params(browserSearch("C++ & music")) == mapOf("udm" to "2", "q" to "C++ & music"))
-    check(runCatching { redirect(URL(photo.thumb), "https://invalid.test/image") }.isFailure)
-    println("Passed Openverse search, attribution, paging, preview, redirects and Google Images query encoding")
     val binary = ArtworkApi(ArtworkHttp({ _, limit ->
         check(limit == 16 * 1024 * 1024)
         Reply(200, jpeg)
@@ -277,11 +245,6 @@ private suspend fun providerChecks(tmp: File) {
     check(binary.image(link, 320) { bytes, size ->
         javax.imageio.ImageIO.read(bytes.inputStream()).width <= size
     })
-    check(redirect(URL(link), "http://archive.org/a") == "https://archive.org/a")
-    listOf("https://archive.org.attacker.test/", "https://evil@archive.org/", "file:///tmp/image",
-        "http://musicbrainz.org/", "https://archive.org:9999/").forEach {
-        check(runCatching { redirect(URL(link), it) }.isFailure)
-    }
     var now = 4000L
     var calls = 0
     val http = ArtworkHttp({ _, _ ->
@@ -289,7 +252,7 @@ private suspend fun providerChecks(tmp: File) {
         when (calls) {
             1 -> Reply(429, retry = "8")
             2 -> Reply(404)
-            3 -> Reply(302, location = "https://archive.org/asset")
+            3 -> Reply(302, location = "https://is2-ssl.mzstatic.com/asset.jpg")
             else -> Reply(200, byteArrayOf(1))
         }
     }, { now })
@@ -299,18 +262,14 @@ private suspend fun providerChecks(tmp: File) {
     check(code() == 404 && http.get(link, 100).single().toInt() == 1)
     check(feedback(UnknownHostException()).contains("Offline"))
     check(feedback(SocketTimeoutException()).contains("timed out"))
-    val ticks = mutableListOf<Long>()
-    val paced = ArtworkApi(ArtworkHttp({ _, _ -> ticks.add(System.nanoTime()); Reply(200, group.toByteArray()) }))
-    coroutineScope { repeat(2) { launch { paced.albums("artist") } } }
-    check(ticks.last() - ticks.first() >= 1_000_000_000L)
     coroutineScope {
         var obsolete = false
-        val slow = ArtworkApi(ArtworkHttp({ _, _ -> delay(2000); Reply(200, page.toByteArray()) }))
-        val job = launch(start = CoroutineStart.UNDISPATCHED) { slow.images("old"); obsolete = true }
+        val slow = ArtworkApi(ArtworkHttp({ _, _ -> delay(2000); Reply(200, """{"resultCount":0,"results":[]}""".toByteArray()) }))
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { slow.itunes("old"); obsolete = true }
         job.cancelAndJoin()
         check(!obsolete)
     }
-    println("Passed Commons, albums, Unicode, escaping, continuation, preview URLs, redirects, pacing, cancellation, offline, 429, 404 and invalid JSON")
+    println("Passed cover host restrictions, redirects, JPEG decoding, cancellation, offline, timeout, 429 and 404")
 }
 
 private suspend fun updates() {

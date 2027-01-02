@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 repo=haider-9/resona
-version=0.1.9
+version=0.1.10
 tag="v$version"
 apk="Resona-$version.apk"
 mode=${1:---ci}

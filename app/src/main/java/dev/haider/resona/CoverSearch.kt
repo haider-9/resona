@@ -27,49 +27,41 @@ object CoverSearch {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 8000
             connection.readTimeout = 12000
-            connection.setRequestProperty("User-Agent", "Resona/0.1.9 (https://github.com/haider-9/resona)")
+            connection.setRequestProperty("User-Agent", "Resona/0.1.10 (https://github.com/haider-9/resona)")
             val status = connection.responseCode
             val data = if (status == 200) connection.inputStream.use { it.limitedBytes(limit) } else byteArrayOf()
             Reply(status, data, connection.getHeaderField("Location"), connection.getHeaderField("Retry-After"))
         } finally { stop.cancel() }
     }
 
-    suspend fun search(query: String, source: ArtworkSource, token: Map<String, String>,
-                       recordings: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun search(query: String, source: ArtworkSource, token: Map<String, String>) = withContext(Dispatchers.IO) {
         when (source) {
-            ArtworkSource.OPENVERSE -> api.openverse(query, token)
-            ArtworkSource.ALBUMS -> api.albums(query, recordings)
-            ArtworkSource.COMMONS -> api.images(query, token)
-            ArtworkSource.WIKIPEDIA -> api.articles(query)
+            ArtworkSource.ITUNES -> api.itunes(query)
+            ArtworkSource.DEEZER -> api.deezer(query)
         }
     }
 
     suspend fun tile(result: ResultImage): Tile? = withContext(Dispatchers.IO) {
         permits.withPermit {
             try {
-                val resolved = api.resolve(result) ?: return@withPermit null
-                val bitmap = cache.get(resolved.thumb) ?: api.image(resolved.thumb, 320, ::decode)
-                    .also { cache.put(resolved.thumb, it) }
-                Tile(resolved, bitmap)
+                val bitmap = cache.get(result.thumb) ?: api.image(result.thumb, 320, ::decode)
+                    .also { cache.put(result.thumb, it) }
+                Tile(result, bitmap)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (result.group != null && (e as? ProviderError)?.code == 404) null
-                else Tile(result.copy(thumb = result.thumb.ifBlank { result.source }), null, feedback(e))
+                Tile(result, null, feedback(e))
             }
         }
     }
 
     suspend fun preview(result: ResultImage) = withContext(Dispatchers.IO) {
         permits.withPermit {
-            val actual = if (result.group != null && result.rendition == null)
-                api.resolve(result) ?: throw ProviderError("No cover for this album. Try Openverse.")
-            else result
-            val url = api.preview(actual)
+            val url = api.preview(result)
             try { api.image(url, 1200, ::decode) }
             catch (e: ProviderError) {
-                if (url == actual.thumb || e.code !in listOf(400, 404, 424)) throw e
-                cache.get(actual.thumb)?.let { return@withPermit it }
-                api.image(actual.thumb, 1200, ::decode)
+                if (url == result.thumb || e.code !in listOf(400, 404, 424)) throw e
+                cache.get(result.thumb)?.let { return@withPermit it }
+                api.image(result.thumb, 1200, ::decode)
             }
         }
     }
