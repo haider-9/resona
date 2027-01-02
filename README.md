@@ -51,7 +51,7 @@ In Now Playing and the expanded lock player, the album label rotates inside a gr
 
 ## Files and privacy
 
-- While the lyrics page is open, Resona looks up each song on LRCLIB using the title, artist and, when available, album and duration. Missing tags can be entered manually. Results are cached in memory.
+- While the lyrics page is open, Resona looks up each song on LRCLIB using the title, artist and, when available, album and duration. Missing tags can be entered manually. Resona saves downloaded lyrics and any manual search details in private app storage so you can reopen them offline. Clearing app data or uninstalling Resona removes them.
 - Only selected documents are opened. Playback and local artwork work offline. Submitting a search sends the displayed terms to the selected provider. The Google Images button sends them to Google in the browser. Resona reads the clipboard only on Paste image and accepts local content URIs, never pasted web addresses. Library filtering stays on the phone. Audio files are never uploaded.
 - Searches can include incomplete listings. The preview links to the image source so you can check the terms of use.
 - Editing briefly pauses playback. The app makes a private backup, stages the edit, and verifies the saved file against the staged copy. If interrupted, use **Restore original** before editing again. If needed, tap **Reconnect** there to reselect the original writable location. Keep independent backups of important tracks. Uninstalling or clearing app data deletes any pending recovery copy.

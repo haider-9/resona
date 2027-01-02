@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,7 +30,8 @@ import kotlin.math.abs
 private class LyricsSearch(track: Track) {
     var title by mutableStateOf(if (track.taggedTitle) track.title.trim() else "")
     var artist by mutableStateOf(track.artist.trim())
-    var editing by mutableStateOf(title.isBlank() || artist.isBlank())
+    var editing by mutableStateOf(false)
+    var checkedStorage = false
     var result by mutableStateOf<LyricsResult?>(null)
 }
 
@@ -68,14 +70,30 @@ internal fun RecordPages(model: PlayerModel, track: Track, disc: @Composable (Bo
 private fun LyricsPage(model: PlayerModel, track: Track, search: LyricsSearch, visible: Boolean) = with(search) {
     val player = model.player
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val context = LocalContext.current
+    val store = remember(context) { LyricsStore(context.filesDir.resolve("lyrics")) }
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(visible, attempt, editing, player, lifecycle) {
         if (!visible || editing) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             if (result != null) return@repeatOnLifecycle
+            if (!checkedStorage) {
+                val saved = store.read(track)
+                checkedStorage = true
+                if (saved != null) {
+                    title = saved.title
+                    artist = saved.artist
+                    result = saved.result
+                    return@repeatOnLifecycle
+                }
+                if (title.isBlank() || artist.isBlank()) {
+                    editing = true
+                    return@repeatOnLifecycle
+                }
+            }
             val seconds = if (player != null && player.currentMediaItem?.mediaId == track.id)
                 (player.duration.coerceAtLeast(0) + 500) / 1000 else 0L
-            result = LyricsSource.load(LyricsQuery(title.trim(), artist.trim(), track.album.trim(), seconds))
+            result = store.load(track, LyricsQuery(title.trim(), artist.trim(), track.album.trim(), seconds))
         }
     }
     val data = result
@@ -93,7 +111,7 @@ private fun LyricsPage(model: PlayerModel, track: Track, search: LyricsSearch, v
             }
             data == null -> {
                 CircularProgressIndicator(Modifier.size(28.dp))
-                Text("Finding lyrics on LRCLIB…", Modifier.padding(top = 12.dp))
+                Text("Loading lyrics…", Modifier.padding(top = 12.dp))
             }
             data.lines.isEmpty() -> {
                 Text(data.message, textAlign = TextAlign.Center)

@@ -27,7 +27,7 @@ object CoverSearch {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 8000
             connection.readTimeout = 12000
-            connection.setRequestProperty("User-Agent", "Resona/0.1.10 (https://github.com/haider-9/resona)")
+            connection.setRequestProperty("User-Agent", "Resona/0.1.11 (https://github.com/haider-9/resona)")
             val status = connection.responseCode
             val data = if (status == 200) connection.inputStream.use { it.limitedBytes(limit) } else byteArrayOf()
             Reply(status, data, connection.getHeaderField("Location"), connection.getHeaderField("Retry-After"))

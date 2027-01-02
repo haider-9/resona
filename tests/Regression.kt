@@ -292,7 +292,7 @@ private suspend fun updates() {
     println("Passed GitHub release selection, version ordering, host, checksum and size checks")
 }
 
-private suspend fun lyricsChecks() {
+private suspend fun lyricsChecks(tmp: File) {
     val timed = parseLrc("""
         [ar:Testing]
         [offset:+100]
@@ -323,11 +323,22 @@ private suspend fun lyricsChecks() {
     }
     check(calls == listOf("get", "search") && result.lines.single() == Verse(1000, "one"))
     check(LyricsSource.load(q) { _, _ -> error("Expected cache hit") } == result)
+    val folder = File(tmp, "lyrics")
+    val track = Track("content://music/1", "untagged.mp3", taggedTitle = false)
+    check(LyricsStore(folder).load(track, q) == result)
+    check(LyricsStore(folder).read(track) == SavedLyrics(q.title, q.artist, result))
+    check(LyricsStore(folder).read(track.copy(id = "other")) == null)
+    val manual = q.copy(title = "Corrected")
+    val text = LyricsSource.load(manual) { _, _ -> plain.toString() }
+    check(LyricsStore(folder).load(track, manual) == text)
+    check(LyricsStore(folder).read(track) == SavedLyrics(manual.title, manual.artist, text))
+    folder.listFiles()!!.single().writeText("{")
+    check(LyricsStore(folder).read(track) == null)
     check(LyricsSource.load(q.copy(album = "")) { _, _ -> throw IOException() }.retry)
 }
 
 fun main(args: Array<String>) = runBlocking {
-    lyricsChecks()
+    lyricsChecks(File(args.single()))
     updates()
     mixedAudio(File(args.single()))
     libraryChecks()

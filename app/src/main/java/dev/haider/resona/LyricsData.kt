@@ -1,6 +1,10 @@
 package dev.haider.resona
 
 import java.io.IOException
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.abs
@@ -98,5 +102,53 @@ internal object LyricsSource {
         } catch (e: CancellationException) { throw e }
         catch (e: Limited) { LyricsResult(message = "LRCLIB is busy. Try again later.", retry = true) }
         catch (e: Exception) { LyricsResult(message = "Couldn’t load lyrics. Check your connection.", retry = true) }
+    }
+}
+
+internal data class SavedLyrics(val title: String, val artist: String, val result: LyricsResult)
+
+internal class LyricsStore(private val directory: File) {
+    // Playback duration can be unknown when reopening a track.
+    private fun file(track: Track): File {
+        val key = JSONArray(listOf(track.id, track.title, track.artist, track.album)).toString()
+        val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
+        return File(directory, digest.joinToString("") { "%02x".format(it) } + ".json")
+    }
+
+    suspend fun read(track: Track): SavedLyrics? = withContext(Dispatchers.IO) {
+        try {
+            val source = file(track)
+            if (!source.isFile) return@withContext null
+            val data = JSONObject(source.readText())
+            val rows = data.getJSONArray("lines")
+            val lines = List(rows.length()) { index ->
+                val row = rows.getJSONArray(index)
+                Verse(row.getLong(0), row.getString(1))
+            }
+            if (lines.isEmpty()) return@withContext null
+            SavedLyrics(data.getString("title"), data.getString("artist"), LyricsResult(lines))
+        } catch (_: IOException) { null }
+        catch (_: org.json.JSONException) { null }
+    }
+
+    suspend fun load(track: Track, query: LyricsQuery): LyricsResult = withContext(Dispatchers.IO) {
+        val result = LyricsSource.load(query)
+        if (result.lines.isEmpty()) return@withContext result
+        try {
+            directory.mkdirs()
+            val rows = JSONArray()
+            for (line in result.lines) rows.put(JSONArray().put(line.ms).put(line.words))
+            val data = JSONObject().put("title", query.title).put("artist", query.artist).put("lines", rows)
+            val temp = File.createTempFile("lyrics", ".tmp", directory)
+            try {
+                temp.writeText(data.toString())
+                Files.move(temp.toPath(), file(track).toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                temp.delete()
+            }
+        } catch (_: IOException) {
+            // Still display the download if the device is out of space.
+        }
+        result
     }
 }
